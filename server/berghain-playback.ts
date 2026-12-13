@@ -1,14 +1,15 @@
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ClubPlayback } from '../src/club-playback.ts'
+import type { ClubPlayback, StagePlayback } from '../src/club-playback.ts'
 import playlist from './berghain-playlist.json'
 import { cacheDirectory } from './local-paths.ts'
 
 type Queue = Pick<ClubPlayback, 'current' | 'next' | 'startedAt'> & { remaining: string[] }
+type Schedules = Queue & { openAir: Queue }
 const durations = new Map(playlist.durations.map(({ id, duration }) => [id, duration]))
 let database: Database | undefined
-let pending: Promise<Queue> | undefined
+let pending: Promise<Schedules> | undefined
 let boundary: ReturnType<typeof setTimeout> | undefined
 
 function openDatabase() {
@@ -37,26 +38,31 @@ function takeTrack(remaining: string[], previous?: string) {
   return { track: { id, duration }, remaining: queued }
 }
 
-async function updateQueue(): Promise<Queue> {
+function advance(saved: Queue | undefined, now: number, avoid?: string): Queue {
+  if (!saved) {
+    const first = takeTrack(shuffled(avoid))
+    const second = takeTrack(first.remaining, first.track.id)
+    return { current: first.track, next: second.track, startedAt: now, remaining: second.remaining }
+  }
+  let queue = saved
+  while (now >= queue.startedAt + queue.current.duration * 1000) {
+    const startedAt = queue.startedAt + queue.current.duration * 1000
+    const { track: next, remaining } = takeTrack(queue.remaining, queue.next.id)
+    queue = { current: queue.next, next, startedAt, remaining }
+  }
+  return queue
+}
+
+async function updateQueue(): Promise<Schedules> {
   const db = database ??= openDatabase()
   const stored = db.query<{ state: string }, []>('SELECT state FROM playback WHERE id = 1').get()
-  const saved = stored ? JSON.parse(stored.state) as Queue : undefined
-  let queue: Queue
-
-  if (saved) {
-    queue = saved
-    while (Date.now() >= queue.startedAt + queue.current.duration * 1000) {
-      const startedAt = queue.startedAt + queue.current.duration * 1000
-      const { track: next, remaining } = takeTrack(queue.remaining, queue.next.id)
-      queue = { current: queue.next, next, startedAt, remaining }
-    }
-  } else {
-    const first = takeTrack([])
-    const second = takeTrack(first.remaining, first.track.id)
-    queue = { current: first.track, next: second.track, startedAt: Date.now(), remaining: second.remaining }
-  }
-
-  if (!stored || queue !== saved) {
+  const saved = stored ? JSON.parse(stored.state) as Queue & { openAir?: Queue } : undefined
+  const now = Date.now()
+  // Add the second shuffle to existing installations without restarting the current set.
+  const indoor = advance(saved, now)
+  const openAir = advance(saved?.openAir, now, indoor.current.id)
+  const queue = { ...indoor, openAir }
+  if (indoor !== saved || openAir !== saved?.openAir) {
     const { changes } = db.query(`
       INSERT INTO playback (id, state) VALUES (1, ?)
       ON CONFLICT(id) DO UPDATE SET state = excluded.state WHERE playback.state = ?
@@ -69,7 +75,8 @@ async function updateQueue(): Promise<Queue> {
 function playbackQueue() {
   return pending ??= updateQueue().then(queue => {
     clearTimeout(boundary)
-    boundary = setTimeout(advancePlayback, Math.max(0, queue.startedAt + queue.current.duration * 1000 - Date.now()))
+    const end = (stage: Queue) => stage.startedAt + stage.current.duration * 1000
+    boundary = setTimeout(advancePlayback, Math.max(0, Math.min(end(queue), end(queue.openAir)) - Date.now()))
     boundary.unref()
     return queue
   }).finally(() => {
@@ -87,27 +94,31 @@ function advancePlayback() {
 
 advancePlayback()
 
+function stagePlayback({ current, next, startedAt, remaining }: Queue): StagePlayback {
+  const upcoming = [next.id, ...remaining.filter(id => durations.has(id)).slice(0, 4)]
+  const alternatives = upcoming.map(id => ({ id, duration: durations.get(id)! }))
+  return { current, next, startedAt, upcoming, alternatives }
+}
+
 export async function berghainPlaybackResponse(request: Request) {
   const receivedAt = Date.now()
   if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } })
+  let queue: Schedules
   try {
-    const { current, next, startedAt, remaining } = await playbackQueue()
-    const upcoming = [next.id, ...remaining.filter(id => durations.has(id)).slice(0, 4)]
-    const alternatives = upcoming.map(id => ({ id, duration: durations.get(id)! }))
-    return Response.json({ serverTime: Date.now(), receivedAt, startedAt, current, next, upcoming, alternatives } satisfies ClubPlayback, {
-      headers: { 'Cache-Control': 'no-store' }
-    })
+    queue = await playbackQueue()
   } catch (error) {
     console.error('[berghain] Playback schedule failed, serving from cache', error)
-    const db = database
-    const stored = db?.query<{ state: string }, []>('SELECT state FROM playback WHERE id = 1').get()
-    if (stored) {
-      const { current, next, startedAt } = JSON.parse(stored.state) as Queue
-      const upcoming = [next.id]
-      return Response.json({ serverTime: Date.now(), receivedAt, startedAt, current, next, upcoming } satisfies ClubPlayback, {
-        headers: { 'Cache-Control': 'no-store' }
-      })
-    }
-    return Response.json({ error: 'Playback schedule unavailable' }, { status: 502 })
+    const stored = database?.query<{ state: string }, []>('SELECT state FROM playback WHERE id = 1').get()
+    if (!stored) return Response.json({ error: 'Playback schedule unavailable' }, { status: 502 })
+    queue = JSON.parse(stored.state)
   }
+  return Response.json(
+    {
+      serverTime: Date.now(),
+      receivedAt,
+      ...stagePlayback(queue),
+      openAir: stagePlayback(queue.openAir ?? queue)
+    } satisfies ClubPlayback,
+    { headers: { 'Cache-Control': 'no-store' } }
+  )
 }

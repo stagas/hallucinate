@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import playlist from '../server/berghain-playlist.json'
-import { createCrowd, spawnZ } from '../src/actors.ts'
+import { createCrowd, indoorDancerCount, partyDancers, spawnZ } from '../src/actors.ts'
 import { barTiles, drinks, pickDrink, tileZ } from '../src/bars.ts'
 import { hall } from '../src/berghain.ts'
 import { readBinaryResponse } from '../src/binary-response.ts'
@@ -126,10 +126,13 @@ test('peers receive joins, changed outfits, motion, jump, seating, chat and depa
   }
 })
 
-test('SQLite retains global chat and the shared Berghain track across restarts', async () => {
+test('SQLite retains chat and both independently shuffled sets across restarts', async () => {
   const first = await schedule()
   expect(playlist.durations).toContainEqual(first.current)
   expect(first.current.id).not.toBe(first.next.id)
+  expect(playlist.durations).toContainEqual(first.openAir.current)
+  expect(first.openAir.current.id).not.toBe(first.current.id)
+  expect(first.openAir.current.id).not.toBe(first.openAir.next.id)
   expect(first.startedAt).toBeLessThanOrEqual(first.serverTime)
   const peer = await joinRoom('DJ')
   peer.socket.send(encodeClientChat(C_CHAT, 'Encore'))
@@ -139,6 +142,7 @@ test('SQLite retains global chat and the shared Berghain track across restarts',
   await start()
   const second = await schedule()
   expect(second.startedAt).toBe(first.startedAt)
+  expect(second.openAir).toEqual(first.openAir)
   expect(second.upcoming).toEqual(first.upcoming)
   expect(second.current).toEqual(first.current)
   const guest = await joinRoom('Guest')
@@ -281,36 +285,42 @@ test('both staffed bars offer the same 24 drinks from nearby shelf hits', () => 
   }
 })
 
-test('dancers yield sideways, block overlap and sync to current and arriving guests', async () => {
-  const dancers = createCrowd(), actor = dancers[0]
-  const [x, y, z] = actor.position
-  let index = -1
-  const contact = crowdContact(dancers, i => {
-    index = i
-  })
-  createPlayerMotion([x, y + 2, z + .59], contact).move(.016, 0, -5)
-  expect(index).toBe(-1)
-  const player: [number, number, number] = [x, y, z + .59]
-  createPlayerMotion(player, contact).move(.016, 0, -5)
-  expect(player[0] - x).toBeCloseTo(x - actor.position[0], 6)
-  expect(Math.hypot(player[0] - actor.position[0], player[2] - actor.position[2])).toBeGreaterThanOrEqual(.572)
-  expect(index).toBe(0)
-  expect(actor.position[0]).not.toBe(x)
-  const a = await joinRoom('Alice'), b = await joinRoom('Bee')
-  try {
-    a.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(x), y: sceneToProtocol(z + .59) }))
-    const packet = encodeNudge(index, actor.position[0], actor.position[2])
-    a.socket.send(packet)
-    const update = decodeNudge(await b.take(crowdPacket))
-    expect(update).toEqual(decodeNudge(new DataView(packet.buffer)))
-    const c = await joinRoom('New')
+for (const first of [0, indoorDancerCount]) {
+  const area = first ? 'outdoor' : 'indoor'
+  test(area + ' dancers yield sideways and sync to current and arriving guests', async () => {
+    // Start without displaced dancers from the previous test.
+    await stop()
+    await start()
+    const dancers = partyDancers(), actor = dancers[first]
+    const [x, y, z] = actor.position
+    let index = -1
+    const contact = crowdContact(dancers, i => {
+      index = i
+    })
+    createPlayerMotion([x, y + 2, z + .59], contact).move(.016, 0, -5)
+    expect(index).toBe(-1)
+    const player: [number, number, number] = [x, y, z + .59]
+    createPlayerMotion(player, contact).move(.016, 0, -5)
+    expect(player[0] - x).toBeCloseTo(x - actor.position[0], 6)
+    expect(Math.hypot(player[0] - actor.position[0], player[2] - actor.position[2])).toBeGreaterThanOrEqual(.572)
+    expect(index).toBe(first)
+    expect(actor.position[0]).not.toBe(x)
+    const a = await joinRoom('Alice'), b = await joinRoom('Bee')
     try {
-      expect(decodeNudge(await c.take(crowdPacket))).toEqual(update)
+      a.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(x), y: sceneToProtocol(z + .59) }))
+      const packet = encodeNudge(index, actor.position[0], actor.position[2])
+      a.socket.send(packet)
+      const update = decodeNudge(await b.take(crowdPacket))
+      expect(update).toEqual(decodeNudge(new DataView(packet.buffer)))
+      const c = await joinRoom('New')
+      try {
+        expect(decodeNudge(await c.take(crowdPacket))).toEqual(update)
+      } finally {
+        c.socket.close()
+      }
     } finally {
-      c.socket.close()
+      a.socket.close()
+      b.socket.close()
     }
-  } finally {
-    a.socket.close()
-    b.socket.close()
-  }
-})
+  })
+}

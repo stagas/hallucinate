@@ -2,7 +2,7 @@ import type { ServerWebSocket } from 'bun'
 import { resolve, sep } from 'node:path'
 import { berghainPlaybackResponse } from './server/berghain-playback.ts'
 import { chatHistory, saveChatMessage } from './server/chat-history.ts'
-import { createCrowd } from './src/actors.ts'
+import { partyDancers } from './src/actors.ts'
 import { hall } from './src/berghain.ts'
 import { normalizePlayerStyle, validatePlayerStyle } from './src/character-style.ts'
 import { C_CHAT, C_NICKNAME, decodeClientChat, encodeChatMessage, encodeNickname } from './src/chat-protocol.ts'
@@ -33,7 +33,7 @@ type Session = {
   messages: number
   chats: number
 }
-const dancers = createCrowd()
+const dancers = partyDancers()
 const displaced = new Set<number>()
 const doorPushes = new Map<number, { angle: number; stamp: number }>()
 const room = 'party'

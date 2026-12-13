@@ -1,3 +1,4 @@
+#include "./tree-lights.glsl"
 uniform vec3 groundEye;
 uniform vec3 sunDirection;
 uniform vec3 moonDirection;
@@ -28,5 +29,14 @@ vec3 groundHorizon(vec3 ray, vec3 haze) {
   ground *= .54+.46*smoothstep(.0,1.8,wall);
   float lamp = dot(p-vec2(entrance,.75),p-vec2(entrance,.75));
   ground += vec3(.31,.245,.18)*exp(-.095*lamp);
+  vec2 root = p-treeOrigin;
+  if(dot(root,root)<256.) {
+    ground *= .33+.67*smoothstep(1.,13.,length(root));
+    for(int i=0;i<4;i++) {
+      vec2 d = root - uplights[i];
+      float r2 = dot(d,d);
+      ground += uplightColor(i) * (.49*exp(-1.6*r2)+.19*exp(-.09*r2)) * stone;
+    }
+  }
   return mix(ground,haze,smoothstep(85.,560.,distance));
 }

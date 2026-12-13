@@ -34,7 +34,7 @@ void berghainBeams() {
   vec3 beamPosition = mix(beamTop, beamBottom, local.z);
   vec3 poolPosition = instanceHit + vec3(local.x * instanceBeamRadius.y, 0.025, local.y * instanceBeamRadius.z);
   vec3 position = mix(beamPosition, poolPosition, pool);
-  float poolStrength = instanceMeta.x < 0.0 ? 1.0 - smoothstep(0.03, 0.25, instanceHit.y - beamFloor) : 1.0;
+  float poolStrength = (instanceMeta.x < 0.0 || effectMode == 2) ? 1.0 - smoothstep(0.03, 0.25, instanceHit.y - beamFloor) : 1.0;
   float poolGlow = instanceMeta.x < 0.0 ? instanceMeta.y * 0.48 : 0.48;
   float glow = mix(instanceMeta.y, poolGlow * poolStrength, pool) * paint.z;
   gl_Position = viewProjection * vec4(position, 1.0);
@@ -78,4 +78,4 @@ void berghainSmoke() {
   effectVector = vec3(offset.z * fade * fadeIn, 0.0, 0.0);
   effectFlat = vec4(seed, 0.0, 0.0, 0.0);
 }
-void main() { if (effectMode == 0) berghainBeams(); else berghainSmoke(); }
+void main() { if (effectMode != 1) berghainBeams(); else berghainSmoke(); }

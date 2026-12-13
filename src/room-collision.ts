@@ -1,7 +1,9 @@
 import { doorX, hall } from './berghain.ts'
 import { characterHeight, characterSoleHeight } from './character-data.ts'
+import { stageBoxes, stageDistanceSq } from './open-air.ts'
 import { type CollisionEdge, slideCircle } from './slide-circle.ts'
 import type { DoorObstacle } from './swing-doors.ts'
+import { atTrunk, tree } from './tree-site.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { solids } from './venue.ts'
 
@@ -25,6 +27,12 @@ export function sameLevel(y: number, actor: Player, height: number) {
 
 type Box = { left: number; right: number; back: number; front: number; radius: number }
 const boxes: Box[] = [], edges: CollisionEdge[] = []
+
+const base = Array.from({ length: 16 }, (_, i): Point => {
+  const angle = i * Math.PI / 8
+  return [tree.x + tree.radius * Math.cos(angle), tree.z + tree.radius * Math.sin(angle)]
+})
+const trunkEdges = base.map((a, i) => ({ a, b: base[(i + 1) % base.length], radius: 0 }))
 
 const frontWall: CollisionEdge[] = [
   { a: [-hall.width / 2, 0], b: [doorX - hall.doorWidth / 2, 0], radius: obstacleRadius },
@@ -51,6 +59,18 @@ export function collideRoom(
   }
   for (const solid of solids) {
     if (solid.top > from[1] - characterSoleHeight + step) add(solid.x, solid.z, solid.w, solid.d, propRadius)
+  }
+  if (atTrunk(ox, oz, 2)) {
+    for (const edge of trunkEdges) {
+      edge.radius = propRadius
+      edges.push(edge)
+    }
+  }
+  if (stageDistanceSq(ox, oz) < 21 ** 2) {
+    for (const { top, edges: corners } of stageBoxes) {
+      if (top <= from[1] - characterSoleHeight + step) continue
+      for (let i = 0; i < 4; i++) edges.push({ a: corners[i], b: corners[(i + 1) % 4], radius: propRadius })
+    }
   }
   if (people) { for (const { position: p } of people) add(p[0], p[2], half, half, obstacleRadius) }
   if (back < .5 && front > -.5) edges.push(...frontWall)

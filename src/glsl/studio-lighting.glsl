@@ -8,6 +8,9 @@ uniform bool inStudio;
 uniform float time;
 uniform bool steady;
 uniform bool exteriorVisible;
+uniform vec4 stageFrame;
+uniform float stageTime;
+#include "./tree-lights.glsl"
 uniform vec3 eye;
 vec3 dancerColor(vec3 color, vec3 normal, vec3 world) {
   if (inStudio) return studioColor(color, normal);
@@ -23,5 +26,25 @@ vec3 dancerColor(vec3 color, vec3 normal, vec3 world) {
   if (!exteriorVisible) return club;
   float outside = smoothstep(-.4,.6,max(world.z,max(abs(world.x)-18.93,-world.z-76.5)));
   vec3 outdoor = color * (vec3(.59,.64,.78) + vec3(.45,.27,.15)*red + .13*normal.y);
+  vec2 delta = world.xz - stageFrame.xy;
+  if (dot(delta,delta) < 1600.) {
+    vec2 local = mat2(stageFrame.z, stageFrame.w, -stageFrame.w, stageFrame.z) * delta;
+    float weight = (1. - smoothstep(23.,39.,length(delta))) * smoothstep(-3.,2.,local.y);
+    float hit = max(0.,dot(normal,vec3(-stageFrame.w,.5,-stageFrame.z)));
+    vec4 lamp = clubFixtureLight(1. + mod(floor(local.x * .21 + local.y * .32),3.),stageTime,steady);
+    vec3 shine = lamp.rgb * lamp.a;
+    outdoor = mix(outdoor, outdoor * .72 + shine * (.18 + .62 * hit + .26 * edge * edge),weight);
+  }
+  vec2 root = world.xz-treeOrigin;
+  if (dot(root,root)<144.) {
+    vec3 fill = vec3(0.);
+    for (int i=0; i<4; i++) {
+      vec2 offset = uplights[i]-root;
+      vec3 dir = vec3(offset.x,-world.y,offset.y);
+      float strength = (.14+.74*max(0.,dot(normal,normalize(dir)))) / (1.+.26*dot(dir,dir));
+      fill += strength * uplightColor(i);
+    }
+    outdoor += (fill * (.28+color) - outdoor*.19) * (1.-smoothstep(7.,12.,length(root)));
+  }
   return mix(club,outdoor + vec3(.07,.08,.105)*edge*edge,outside);
 }

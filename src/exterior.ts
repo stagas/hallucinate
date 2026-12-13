@@ -5,6 +5,7 @@ import facadeFragment from './glsl/facade.frag'
 import facadeVertex from './glsl/facade.vert'
 import skyFragment from './glsl/sky.frag'
 import { backdropVertex } from './marquee.ts'
+import { treeUniforms } from './tree.ts'
 import type { Vec3 } from './types.ts'
 import { setupVertexArray } from './vertex-array-setup.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
@@ -14,6 +15,7 @@ export function createExterior(gl: WebGL2RenderingContext, noise: WebGLTexture) 
   const facade = createProgram(gl, facadeVertex, facadeFragment)
   const u = (name: string) => programUniformLocation(gl, sky, name)
   gl.useProgram(sky)
+  treeUniforms(gl, sky)
   gl.uniform1f(u('sunRadius'), .027)
   gl.uniform1f(u('moonRadius'), .019)
   gl.uniform1f(u('cityNight'), .63)

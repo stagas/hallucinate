@@ -1,6 +1,12 @@
 # Party
 
-Party is a single-room WebGL2 multiplayer club based on Outlaw Berlin. A black industrial shell surrounds the Berghain main hall. Tall windows pick up the colors, movement and strobe pulses of nearby ceiling lights. The **Reduce flashing lights** setting keeps the windows steady. Walk into the double doors between the bars to push them open in either direction. The exterior has flat ground and a twilight sky. Walking into the 144 dancers nudges them aside for everyone in the room. One bartender works each of the two counters by the entrance. Only connected players count as online and participate in global chat.
+Party is a multiplayer WebGL2 club based on Outlaw Berlin. The main hall has 144 dancers and two staffed bars. Push through the double doors between the bars and follow the lights across the open space to the second stage, where 88 more avatars dance. Nudges are shared with everyone. Only connected players count as online and participate in global chat.
+
+## Move the outdoor stage
+
+Edit `openAirPlacement` at the top of [src/open-air.ts](src/open-air.ts). The default screen center is at `x: 42, z: 53`, in front of the building and to your left as you walk out. Positive Z points out of the entrance. The audience faces the screen, and `yawDegrees` points from the screen toward the audience. A heading of 0 points along +Z and 90 points along +X. The default of 218 faces the stage toward the club.
+
+The deck, stairs, speaker stacks, lights, screen projection, dancers, collisions and sound move together. Rebuild and restart both the client and server after changing placement.
 
 ## Run locally
 
@@ -30,11 +36,11 @@ For a production build run `bun run build` then `bun start`. Bun serves the enti
 | Global chat | Enter to type or send, Esc to close | Speech bubble and send |
 | Music | Speaker | Speaker |
 
-The settings button offers reduced flashing and a frame counter. The hall includes strobe lights. The system reduced-motion preference enables reduced flashing on first use. Your position, nickname, outfit, saved looks and dance are local to this browser. Names are self-selected. Selecting a drink posts its emoji in chat and above your avatar. Global chat is public and the server keeps the latest 100 messages. There is no account system or moderation dashboard.
+The settings button offers reduced flashing and a frame counter. Both stages use strobe lights. Reduced flashing keeps the colored lights steady, including the windows, and turns off lasers and sky beams. The system reduced-motion preference enables reduced flashing on first use. Your position, nickname, outfit, saved looks and dance are local to this browser. Names are self-selected. Selecting a drink posts its emoji in chat and above your avatar. Global chat is public and the server keeps the latest 100 messages. There is no account system or moderation dashboard.
 
 ## Music and synchronization
 
-Party uses Berlin's HÖR Berlin playlist and a separate SQLite playback schedule. The server start time drives the dance clock. The YouTube embedded player loads at the current offset. Tap the speaker or the YouTube play control if autoplay is blocked. An unavailable embed can cause that client to try another queued set. If playback fails the stage continues with an animated sign and the speaker offers retry. YouTube access, embed permissions and browser media rules still apply. Party does not host recordings.
+Both stages use the HÖR Berlin playlist. Each stage has its own shuffle, saved start time and queue in SQLite. The server sends both schedules together so dancers, lights and club windows stay in sync. Crossing the threshold switches the YouTube player to the corresponding set at full volume, with no fade or distance attenuation. Muting with the speaker button applies to both stages. Tap the speaker or the YouTube play control if autoplay is blocked. An unavailable embed can cause that client to try another queued set. If playback fails the stage continues with an animated sign and the speaker offers retry. YouTube access, embed permissions and browser media rules still apply. Party does not host recordings.
 
 Movement uses Berlin's versioned binary WebSocket packets, a join snapshot, changed state at up to 15 Hz, interpolation, heartbeat and automatic reconnection. Chat appears over the sender for four seconds. The production reverse proxy needs to forward the original Host and WebSocket upgrade.
 
@@ -42,7 +48,7 @@ Movement uses Berlin's versioned binary WebSocket packets, a join snapshot, chan
 
 * `bun test` exercises real Bun sockets, protocol validation, chat, movement, appearance updates and SQLite persistence in a temporary directory.
 * `bun run test:browser` builds and launches a temporary production server and installed Google Chrome. It uses a desktop and a touch-emulated phone. The default run blocks the external YouTube script so it can also test the failure path.
-* `bun run bench` adds two 360-frame samples on a single 1366×768 desktop after the second client leaves. Set GUESTS=24 to simulate 24 dancing WebSocket guests and LIVE_MUSIC=1 to allow YouTube requests. The output includes whether the video wall was visible at the end of each sample. Set SHOTS to an existing directory for screenshots.
+* `bun run bench` adds two 360-frame samples on a single 1366×768 desktop after the second client leaves. Use `STAGE=open-air` to run the browser checks or benchmark at the outdoor stage. Set GUESTS=24 to simulate 24 dancing WebSocket guests and LIVE_MUSIC=1 to allow YouTube requests. The output includes whether the video wall was visible at the end of each sample. Set SHOTS to an existing directory for screenshots.
 
 Use `?fps` to see frame rate and internal resolution. The normal mode caps the framebuffer at about 1.05 million pixels, reduces resolution under sustained load down to 65% of that starting scale, and recovers when there is headroom. `?fps&native` disables dynamic scaling for comparisons. The renderer uses full-detail avatars at every distance, instanced body parts and indexed crowd meshes shared between dance samples. Closed doors let the renderer skip drawing the indoor crowd and beams when the camera is outside. The windows use the same fixture data and song clock, even beyond earshot.
 

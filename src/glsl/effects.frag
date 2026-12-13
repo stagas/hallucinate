@@ -33,6 +33,12 @@ void berghainBeams() {
       : smokeDensity(patternUv, strobeId) * smoothstep(0.0, 0.42, incidence);
   }
 
+  if (effectMode == 2) {
+    // Let sky beams and laser fans disperse in the air beyond the crowd.
+    if (laser || beamWorldPosition.y > 16.) density *= 1. - smoothstep(.5, 1., patternUv.y);
+    if (!laser && color.g > .9) light *= .64;
+  }
+
   vec3 emission = color * light * 2.2 * density;
   float alpha = clamp(light * density, 0.0, 1.0);
 
@@ -47,4 +53,4 @@ void berghainSmoke() {
   float alpha = effectVector.x * (.17 + smoothstep(.2,.8,cloud)) * edge;
   pixel = vec4(.58,.55,.5,alpha);
 }
-void main() { if (effectMode == 0) berghainBeams(); else berghainSmoke(); }
+void main() { if (effectMode != 1) berghainBeams(); else berghainSmoke(); }

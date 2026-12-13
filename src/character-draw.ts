@@ -1,4 +1,5 @@
 import type { CrowdBoxBatch } from './crowd-boxes.ts'
+import { indoors } from './venue.ts'
 
 import { miniThighShadowEnd, miniThighStart, skirtWaistRise, torsoHemFloor, torsoWidthScale } from './character-body-profile.ts'
 import { sampleDancePose } from './character-dances.ts'
@@ -1899,7 +1900,8 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
     time: number,
     songTime: number,
     studio = false,
-    previewItem?: CharacterPreviewItem
+    previewItem?: CharacterPreviewItem,
+    stageTime = songTime
   ) => {
     const options: BuildOptions = {
       rig,
@@ -1915,6 +1917,9 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
     }
     live.begin()
 
+    function atStage(actor: CharacterInput) {
+      return !indoors(actor.position[0], actor.position[2])
+    }
     function poseFor(actor: CharacterInput) {
       const dance = characterDance(actor, options)
       const walking = actor.mode === 'walk'
@@ -1937,7 +1942,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
         transition = { mode: actor.mode, startedAt: -Infinity, duration: 0, waterEntrySpeed: 0, from: [], pose: [] }
         transitions.set(actor, transition)
       }
-      return renderPose(rig, time, actor, base, undefined, points, 0, transition, dance, songTime)
+      return renderPose(rig, time, actor, base, undefined, points, 0, transition, dance, atStage(actor) ? stageTime : songTime)
     }
     const local = poseFor(character)
     if (studio) standForFitting(local, character.position, character.turn)
@@ -1947,8 +1952,10 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
     for (const batch of crowdBatches.values()) batch.actors.length = 0
     for (const actor of players) {
       if (actor.crowdDancer) {
-        let batch = crowdBatches.get(actor.idleClipIndex)
-        if (!batch) crowdBatches.set(actor.idleClipIndex, batch = createDancerBatch())
+        // Identical clips at the two stages advance on different song clocks.
+        const key = atStage(actor) ? -actor.idleClipIndex : actor.idleClipIndex
+        let batch = crowdBatches.get(key)
+        if (!batch) crowdBatches.set(key, batch = createDancerBatch())
         batch.actors.push(actor)
         continue
       }
@@ -1957,10 +1964,11 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
       if (actor.dog) addLeashedDog(vertices, boxes, undefined, actor.dog, actor, actor.resolvedStyle, pose, options, false)
     }
     if (vertices.length) activeBatches.push(live)
-    for (const [index, batch] of crowdBatches) {
+    for (const [key, batch] of crowdBatches) {
       if (!batch.actors.length) continue
       activeBatches.push(batch)
-      if (batch.begin(clubClipTime(songTime, index), dances[index] ?? options.crowdDanceFallback)) {
+      const index = Math.abs(key)
+      if (batch.begin(clubClipTime(key < 0 ? stageTime : songTime, index), dances[index] ?? options.crowdDanceFallback)) {
         for (const actor of batch.actors) {
           addRenderedCharacter(batch.vertices, batch.boxes, batch.hair, actor, options, poseFor(actor), false)
         }

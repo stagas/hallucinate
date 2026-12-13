@@ -1,6 +1,7 @@
 import { characterSoleHeight, skinPalette } from './character-data.ts'
 import { createWalkingDog } from './character-dog.ts'
 import { hasWalkingDog, resolvePlayerStyle, streetLooks } from './character-style.ts'
+import { stagePoint, stageYaw } from './open-air.ts'
 import type { Player, PlayerStyle, Vec3 } from './types.ts'
 import { floorAt, stageFront } from './venue.ts'
 
@@ -34,25 +35,32 @@ export function updateDog(player: Player) {
 
 // Ambient dancers have stable outfits, locations and clip IDs across clients.
 // They never occupy a multiplayer ID or appear in chat or the online count.
-export function createCrowd() {
-  let seed = 1999
+export const indoorDancerCount = 144
+export function createCrowd(openAir = false) {
+  let seed = openAir ? 8181 : 1999
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return seed / 4294967296
   }
   const actors: Player[] = []
-  for (let attempt = 0; attempt < 1200 && actors.length < 144; attempt++) {
-    const x = (random() - .5) * 30
-    const z = stageFront + 1.1 + (actors.length < 99 ? 21 * random() : 58 * random())
-    if (Math.abs(x) < 3.2 && (z < stageFront + 3 || Math.abs(z - spawnZ) < 6)) continue
+  for (let attempt = 0; attempt < 1200 && actors.length < (openAir ? 88 : indoorDancerCount); attempt++) {
+    const u = (random() - .5) * (openAir ? 27 : 30)
+    const v = openAir ? 8 + random() * (actors.length < 64 ? 13 : 20) : stageFront + 1.1 + (actors.length < 99 ? 21 * random() : 58 * random())
+    if (!openAir && Math.abs(u) < 3.2 && (v < stageFront + 3 || Math.abs(v - spawnZ) < 6)) continue
+    const [x, , z] = openAir ? stagePoint(u, 0, v) : [u, 0, v]
     if (floorAt(x, z, 1) || actors.some(a => (x - a.position[0]) ** 2 + (z - a.position[2]) ** 2 < 2.6)) continue
     const look = streetLooks[Math.floor(random() * streetLooks.length)]
     const style = { ...look.style, skinColorIndex: Math.floor(random() * skinPalette.length) }
-    const dancer = createPlayer(style, [x, characterSoleHeight, z], actors.length + 1)
-    dancer.turn = Math.PI + (random() - .5) * 2.6
+    const dancer = createPlayer(style, [x, characterSoleHeight, z], actors.length + (openAir ? 301 : 1))
+    dancer.turn = (openAir ? stageYaw : 0) + Math.PI + (random() - .5) * 2.6
     dancer.crowdDancer = true
     dancer.idleClipIndex = 1 + Math.floor(random() * 8)
     actors.push(dancer)
   }
   return actors
+}
+
+// Dancer indices are shared by every client and the server. Append local staff last.
+export function partyDancers() {
+  return [...createCrowd(), ...createCrowd(true)]
 }

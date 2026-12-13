@@ -12,6 +12,8 @@ import {
   mirrorCenter
 } from './berghain.ts'
 import { addBox, addDisc, addQuad, addTriangle } from './geometry.ts'
+import { stageFloorAt } from './open-air.ts'
+import { atTrunk } from './tree-site.ts'
 import type { Vec3, Vertex } from './types.ts'
 
 const { width, depth, height, stage, stageWidth, stageDepth } = hall
@@ -146,7 +148,7 @@ function buildInterior() {
 export const interior = buildInterior()
 
 export function floorAt(x: number, z: number, radius = 0) {
-  let top = 0
+  let top = stageFloorAt(x, z, radius)
   for (const solid of solids) {
     if (Math.abs(x - solid.x) < solid.w + radius && Math.abs(z - solid.z) < solid.d + radius) top = Math.max(top, solid.top)
   }
@@ -165,7 +167,7 @@ export function indoors(x: number, z: number) {
 }
 
 export function walkable(x: number, z: number) {
-  if (Math.max(Math.abs(x), Math.abs(z)) > worldLimit) return false
+  if (Math.max(Math.abs(x), Math.abs(z)) > worldLimit || atTrunk(x, z, .1) || stageFloorAt(x, z, .1) > 2) return false
   if (Math.abs(x - door) < jamb - .4 && Math.abs(z) < .8) return true
   return inside(x, z) || Math.abs(x) >= half + .4 || z >= .4 || z <= -depth - .4
 }

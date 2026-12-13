@@ -1,13 +1,9 @@
-import { doorX, hall } from './berghain.ts'
 import { setProjectedVideoInput } from './camera-input.ts'
-import { berghainPlaybackRoute, type ClubPlayback } from './club-playback.ts'
+import { berghainPlaybackRoute, type ClubPlayback, type StagePlayback } from './club-playback.ts'
 import { createHudMusicButton } from './dom-elements.ts'
-import { smoothstep } from './math.ts'
 import type { Point, Vec3 } from './types.ts'
 import { indoors } from './venue.ts'
 
-const fadeInMs = 3000
-const volumeUpdateMs = 40
 export const videoScreenClass = 'pointer-events-none fixed top-0 left-0 z-0 h-[360px] w-[640px] origin-top-left overflow-hidden bg-black'
 export const hiddenVideoClip = 'inset(100%)'
 
@@ -169,15 +165,12 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
   canvas.before(wall)
   const button = createHudMusicButton()
   button.id = `${venue.id}-music-toggle`
-  let player: Player | undefined, ready = false, inside = false, nearby = false, loading = false
+  let player: Player | undefined, ready = false, loading = false
   const rejectedEmbeds = new Set<string>()
-  let blocked = false, muted = false, loaded = '', playing = false, failed = '', volume = -1
+  let blocked = false, muted = false, loaded = '', playing = false, failed = ''
   let inputRetry = false, nativePlay = false, unavailable = false
   let stall: ReturnType<typeof setTimeout> | undefined
-  let loudness = 0, gain = 0, silenced: boolean | undefined
-  let fadeStartedAt: number | undefined, lastVolumeAt: number | undefined
-  let volumeTimer: ReturnType<typeof setTimeout> | undefined
-  let schedule: ClubPlayback | undefined, offset = 0
+  let schedule: ClubPlayback | undefined, offset = 0, openAir = false
   let timer: ReturnType<typeof setTimeout> | undefined, boundary: ReturnType<typeof setTimeout> | undefined
   let request: AbortController | undefined
 
@@ -205,63 +198,33 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     wall.style.transform = lastTransform = ''
   }
 
-  function silence(forceMute = false) {
-    if (volumeTimer !== undefined) {
-      clearTimeout(volumeTimer)
-      volumeTimer = undefined
-    }
-    gain = 0
-    fadeStartedAt = lastVolumeAt = undefined
+  function silence() {
     if (!ready || !player) return
-    if (forceMute || !silenced) {
-      silenced = true
-      player.mute()
-    }
-    if (volume !== 0) player.setVolume(volume = 0)
+    player.mute()
+    player.setVolume(0)
   }
 
   function unmute() {
-    if (silenced && !muted && player) {
-      silenced = false
-      player.setVolume(0)
-      player.unMute()
-      // YouTube can restore its previous volume on unmute.
-      player.setVolume(volume = 0)
-    }
+    if (!ready || !player || muted) return
+    player.unMute()
+    player.setVolume(100)
   }
 
-  function updateVolume() {
-    volumeTimer = undefined
-    if (!player || !ready || !nearby || !playing || blocked || muted || loudness <= 0) return
-    const now = performance.now()
-    unmute()
-    fadeStartedAt ??= now
-    const previous = lastVolumeAt ?? now
-    lastVolumeAt = now
-    gain += (loudness - gain) * (1 - Math.exp(-(now - previous) / 450))
-    if (Math.abs(loudness - gain) < 0.05) gain = loudness
-    // Use elapsed time so slow rendering cannot stretch the fade.
-    const elapsed = now - fadeStartedAt
-    const wasFading = previous - fadeStartedAt < fadeInMs
-    const fade = smoothstep(0, fadeInMs, elapsed) ** 3
-    const nextVolume = Math.round(wasFading ? Math.min(loudness, Math.max(volume, gain * fade)) : gain)
-    if (wasFading && elapsed >= fadeInMs && gain > loudness) gain = loudness
-    if (nextVolume !== volume) player.setVolume(volume = nextVolume)
-    if (elapsed < fadeInMs || gain !== loudness) volumeTimer = setTimeout(updateVolume, volumeUpdateMs)
-    else lastVolumeAt = undefined
+  function activeSchedule(data = schedule) {
+    return openAir ? data?.openAir : data
   }
 
-  function scheduledTrack(now = performance.now() + offset) {
-    if (!schedule) return
-    const end = schedule.startedAt + schedule.current.duration * 1000
-    const track = now < end ? schedule.current : schedule.next
-    const at = now < end ? schedule.startedAt : end
+  function scheduledTrack(now = performance.now() + offset, stage = activeSchedule()) {
+    if (!stage) return
+    const end = stage.startedAt + stage.current.duration * 1000
+    const track = now < end ? stage.current : stage.next
+    const at = now < end ? stage.startedAt : end
     const seconds = (now - at) / 1000
     if (seconds < track.duration) return { track, at, seconds: Math.max(0, seconds) }
   }
 
   function sync(retry?: 'gesture' | 'sound') {
-    if (!nearby || unavailable) return
+    if (unavailable) return
     const scheduled = scheduledTrack()
     if (!ready || !player) {
       if (scheduled && !loading) load()
@@ -281,7 +244,8 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     let { track, seconds } = scheduled
     const { at } = scheduled
     if (rejectedEmbeds.has(track.id)) {
-      const next = schedule?.alternatives?.find(candidate => !rejectedEmbeds.has(candidate.id)) ?? schedule?.next
+      const stage = activeSchedule()
+      const next = stage?.alternatives?.find(candidate => !rejectedEmbeds.has(candidate.id)) ?? stage?.next
       if (!next || rejectedEmbeds.has(next.id)) {
         unavailable = true
         text()
@@ -297,7 +261,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     if (retry) blocked = false
     if (!blocked) inputRetry = !!retry
     silence()
-    if (retry === 'sound' && Math.round(loudness) > 0) {
+    if (retry === 'sound') {
       unmute()
     }
     const cue = { videoId: track.id, startSeconds: seconds }
@@ -339,7 +303,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
         // Queue preparation can take seconds, so exclude it from the round-trip estimate.
         const transit = Math.max(0, received - sent - (data.serverTime - (data.receivedAt ?? data.serverTime)))
         offset = data.serverTime + transit / 2 - received
-        if (schedule && schedule.startedAt !== data.startedAt) {
+        if (schedule && activeSchedule()?.startedAt !== activeSchedule(data)?.startedAt) {
           rejectedEmbeds.clear()
           unavailable = false
           failed = ''
@@ -348,7 +312,8 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
         clearTimeout(boundary)
         syncAtBoundary()
         text()
-        const remaining = data.startedAt + data.current.duration * 1000 - performance.now() - offset
+        const untilEnd = (stage: StagePlayback) => stage.startedAt + stage.current.duration * 1000
+        const remaining = Math.min(untilEnd(data), untilEnd(data.openAir)) - performance.now() - offset
         timer = setTimeout(refresh, Math.min(15_000, Math.max(1000, remaining + 250)))
       }
     ).catch(error => {
@@ -375,7 +340,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
             const frame = target.getIframe()
             frame.style.width = frame.style.height = '100%'
             frame.tabIndex = -1
-            frame.title = `${venue.name} video wall`
+            frame.title = 'Party video wall'
             frame.allow = 'autoplay; encrypted-media; picture-in-picture'
             silence()
             sync()
@@ -383,7 +348,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
           },
           onStateChange({ data }) {
             if (data === 1) {
-              if (!nearby || !loaded) player?.pauseVideo()
+              if (!loaded) player?.pauseVideo()
               else {
                 clearTimeout(stall)
                 unavailable = false
@@ -392,9 +357,9 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
                 inputRetry = false
                 showNativePlay(false)
                 sync()
-                if (volumeTimer === undefined) updateVolume()
+                if (playing && !blocked && !muted) unmute()
               }
-            } else if (data === 2 && playing && nearby && loaded) {
+            } else if (data === 2 && playing && loaded) {
               playing = false
               blocked = true
               silence()
@@ -406,11 +371,11 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
             text()
           },
           onAutoplayBlocked() {
-            if (!nearby || !loaded || playing) return
+            if (!loaded || playing) return
             blocked = true
             if (inputRetry) {
               silence()
-              showNativePlay(loudness > 0)
+              showNativePlay(true)
             }
             text()
           },
@@ -471,72 +436,56 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       muted = true
       inputRetry = false
       showNativePlay(false)
-      silence(true)
+      silence()
     } else if (!blocked && !muted) {
       muted = true
-      silence(true)
+      silence()
     } else {
       muted = false
       if (blocked) sync('sound')
-      else if (player && ready && playing && loudness > 0) {
-        gain = loudness
-        fadeStartedAt = performance.now() - fadeInMs
-        unmute()
-        player.setVolume(volume = Math.round(gain))
-      }
+      else if (playing) unmute()
     }
     text()
     canvas.focus({ preventScroll: true })
   }
 
-  // The windows still follow the set beyond earshot. Only the player needs proximity.
+  // Both sets stay on the server clock even when only one is playing.
   refresh()
   return {
-    danceTime(stamp: number) {
-      return scheduledTrack(stamp + offset)?.seconds ?? stamp * 0.001
-    },
-    playingNearby() {
-      return playing && nearby && (inside || projected || !muted && loudness > 0)
+    danceTime(stamp: number, outdoor = false) {
+      return scheduledTrack(stamp + offset, outdoor ? schedule?.openAir : schedule)?.seconds ?? stamp * 0.001
     },
     mountControls(panel: HTMLElement) {
       button.onclick = toggleMusic
       panel.append(button)
       text()
     },
-    update(near: boolean, inHall: boolean, level: number) {
-      const levelChanged = loudness !== level
-      loudness = level
-      if (inHall !== inside) {
-        inside = inHall
-        if (projected) setProjectedVideoInput(canvas, wall, inside)
+    update(position: Vec3) {
+      const outdoor = outsideMusic(position)
+      if (outdoor !== openAir) {
+        openAir = outdoor
+        clearTimeout(stall)
+        clearTimeout(boundary)
+        silence()
+        const pause = ready && !!loaded
+        loaded = failed = ''
+        playing = blocked = false
+        unavailable = inputRetry = false
+        if (pause) player?.pauseVideo()
+        showNativePlay(false)
+        hide()
+        syncAtBoundary()
+        text()
       }
-      if (near !== nearby) {
-        nearby = near
-        if (nearby) {
-          sync()
-        } else {
-          silence()
-          if (ready && loaded) player?.pauseVideo()
-          loaded = ''
-          playing = blocked = false
-          inputRetry = false
-          showNativePlay(false)
-          hide()
-          text()
-        }
-      }
-      if (!nearby || muted || loudness === 0) silence()
-      else if (volumeTimer === undefined && (levelChanged || fadeStartedAt === undefined)) updateVolume()
-      const prompt = blocked && inputRetry && loudness > 0 && !!loaded && loaded !== failed
+      const prompt = blocked && inputRetry && !!loaded && loaded !== failed
       if (prompt !== nativePlay) {
         showNativePlay(prompt)
         text()
       }
-      const hidden = !inside && !(loudness > 0 && (blocked || muted))
-      if (button.hidden !== hidden) button.hidden = hidden
+      return openAir
     },
     project(matrix: Float32Array, corners: [Vec3, Vec3, Vec3, Vec3]) {
-      if (!playing || !nearby) {
+      if (!playing) {
         hide()
         return false
       }
@@ -550,7 +499,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       if (transform !== lastTransform) wall.style.transform = lastTransform = transform
       if (!projected) {
         projected = true
-        setProjectedVideoInput(canvas, wall, inside)
+        setProjectedVideoInput(canvas, wall, true)
       }
       return true
     },
@@ -558,7 +507,6 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     close() {
       stopRefresh()
       clearTimeout(stall)
-      clearTimeout(volumeTimer)
       hide()
       button.onclick = null
       player?.destroy()
@@ -568,12 +516,6 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
   }
 }
 
-// Match the Berlin hall's wall leakage and doorway falloff at Party's listening level.
-export function venueVolume([x, y, z]: Vec3, opening: number) {
-  if (indoors(x, z)) return 80
-  const wall = Math.hypot(Math.max(0, Math.abs(x) - hall.width / 2), Math.max(0, z, -z - hall.depth))
-  const leak = 14 * (1 - smoothstep(15, 80, wall))
-  if (z < 0 || y > 3) return leak
-  const direct = 80 * (1 - smoothstep(2, 12, Math.hypot(x - doorX, z)))
-  return leak + Math.max(0, direct - leak) * smoothstep(.035, .33, opening)
+export function outsideMusic([x, , z]: Vec3) {
+  return !indoors(x, z)
 }

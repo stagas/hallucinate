@@ -8,6 +8,7 @@ import { createEntranceCamera } from './entrance-camera.ts'
 import { bindKeyboardInput, isJumpHeld, readMoveInput } from './input.ts'
 import { clamp, mix, smoothAngle } from './math.ts'
 import { createMobileControls } from './mobile-controls.ts'
+import { openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
 import { createPlayerMotion } from './player-motion.ts'
 import { createSwingDoorPhysics } from './swing-doors.ts'
 import type { Player, Point, Vec3 } from './types.ts'
@@ -32,7 +33,10 @@ export function createControls(
   const keys = new Set<string>()
   const camera = createCameraMatrix(), eye: Vec3 = [0, 0, 0], target: Vec3 = [0, 0, 0]
   const p = player.position
-  let yaw = 0, pitch = .052, zoom = 5.2, desiredYaw = yaw, desiredPitch = pitch, desiredZoom = zoom
+  // Face the stage when returning to the outdoor audience. Orbit and follow
+  // work normally from the first input onward.
+  const atStage = stageDistanceSq(p[0], p[2]) < openAirRange ** 2 && stageLocal(p[0], p[2])[1] > 0
+  let yaw = atStage ? stageYaw : 0, pitch = atStage ? -.10 : .052, zoom = 5.2, desiredYaw = yaw, desiredPitch = pitch, desiredZoom = zoom
   let nudged = false
   const motion = createPlayerMotion(
     p,

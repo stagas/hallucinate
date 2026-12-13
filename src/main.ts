@@ -1,6 +1,6 @@
-import { createCrowd, createPlayer, spawnZ } from './actors.ts'
+import { createPlayer, partyDancers, spawnZ } from './actors.ts'
 import { createAvatarDesigner } from './avatar-designer.ts'
-import { createClubVideo, venueVolume } from './berghain-video.ts'
+import { createClubVideo } from './berghain-video.ts'
 import { doorX, hall } from './berghain.ts'
 import { boundsInFrustum } from './camera-matrix.ts'
 import { characterSoleHeight } from './character-data.ts'
@@ -12,6 +12,7 @@ import { staffForBars, updateStaff } from './crowd-motion.ts'
 import { danceCount } from './dance-assets.ts'
 import { sweepBuilding } from './entrance-camera.ts'
 import { connect } from './multiplayer.ts'
+import { openAirScreen, stageLocal } from './open-air.ts'
 import { profileAvatarKey } from './profile-storage.ts'
 import { createRenderer } from './render.ts'
 import { restorePosition, trackPosition } from './saved-position.ts'
@@ -50,11 +51,10 @@ export async function start() {
   const restored = restorePosition(player)
   const savePosition = trackPosition(player, signal)
   const staff = staffForBars()
-  const crowd = [...createCrowd(), ...staff]
+  const crowd = [...partyDancers(), ...staff]
   const video = createClubVideo(canvas, signal)
   video.mountControls(element('audio'))
-  const initialLevel = venueVolume(player.position, 0)
-  video.update(initialLevel > 0, indoors(player.position[0], player.position[2]), initialLevel)
+  video.update(player.position)
   signal.addEventListener('abort', () => {
     video.close()
     overlay.close()
@@ -253,8 +253,7 @@ export async function start() {
     if (action) prompt.textContent = (controls.mobile.visible ? '×' : 'E') + '  ' + action
     network.update(stamp, dt)
     const opening = controls.hinges.opening(hall)
-    const level = venueVolume(player.position, opening)
-    video.update(level > 0, indoors(player.position[0], player.position[2]), level)
+    const openAir = video.update(player.position)
     if (designer.active) {
       video.hide()
       renderer.design(designer, stamp * .001)
@@ -264,10 +263,11 @@ export async function start() {
       const outside = !indoors(eye[0], eye[2]) || eye[1] > hall.height
       const entranceInView = boundsInFrustum(camera.frustum, doorX - 2.5, 0, -2.4, doorX + 2.5, 4, 2.4)
       const throughDoor = entranceInView && opening > .015 && (!outside || eye[2] >= 0)
-      const visible = (!outside || throughDoor) && eye[2] > screen.z
-      const playing = visible && video.project(matrix, screen.corners)
+      const visible = openAir
+        ? outside && stageLocal(eye[0], eye[2])[1] > 0
+        : (!outside || throughDoor) && eye[2] > screen.z
+      const playing = visible && video.project(matrix, openAir ? openAirScreen.corners : screen.corners)
       if (!visible) video.hide()
-      const song = video.danceTime(stamp)
       for (const actor of network.peers.values()) if (actor.idleClipIndex) renderer.dances.load(actor.idleClipIndex)
       renderer.party(
         camera,
@@ -276,8 +276,9 @@ export async function start() {
         network.peers.values(),
         crowd,
         stamp * .001,
-        song,
-        playing,
+        video.danceTime(stamp),
+        video.danceTime(stamp, true),
+        playing ? openAir ? 'openAir' : 'club' : undefined,
         reduced.checked,
         entranceInView ? controls.hinges.turns() : undefined,
         outside,

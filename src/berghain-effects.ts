@@ -5,6 +5,8 @@ import { packSmoke } from './geometry.ts'
 import sceneEffectsFragment from './glsl/effects.frag'
 import sceneEffectsVertex from './glsl/effects.vert'
 import { clamp, mix, smoothstep } from './math.ts'
+import { stageLamps } from './open-air-mesh.ts'
+import { stagePoint } from './open-air.ts'
 import type { Vec3 } from './types.ts'
 import { setupVertexArray } from './vertex-array-setup.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
@@ -72,21 +74,81 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
     instances = new Float32Array((lights.length + 2 * laserRays) * beamInstanceSize)
   }
 
+  function begin(camera: CameraMatrix, eye: Vec3, time: number, reduced: boolean) {
+    gl.useProgram(program)
+    gl.uniformMatrix4fv(projection, false, camera.viewProjection)
+    gl.uniform1f(effectTime, time)
+    gl.uniform1i(steady, Number(reduced))
+    gl.uniform1i(map, effectTextureUnit)
+    gl.uniform3fv(beamEye, eye)
+    gl.activeTexture(gl.TEXTURE0 + effectTextureUnit)
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.enable(gl.BLEND)
+    gl.depthMask(false)
+  }
+
+  function drawBeams(data: Float32Array, activeInstances: number, outdoor = false) {
+    // Keep additive light over opaque geometry and write coverage over
+    // the transparent video aperture so the compositor preserves the beams.
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    gl.uniform1i(mode, outdoor ? 2 : 0)
+    gl.uniform1f(beamFloor, 0)
+    gl.bindVertexArray(beamArray)
+    gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer)
+    gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, activeInstances * beamInstanceSize), gl.DYNAMIC_DRAW)
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, geometry.count, activeInstances)
+    gl.bindVertexArray(null)
+    gl.depthMask(true)
+    gl.disable(gl.BLEND)
+  }
+
+  const fanSize = 9
+  const outdoorBeams = new Float32Array((stageLamps.length + 2 * fanSize) * beamInstanceSize)
+
+  function outdoor(camera: CameraMatrix, eye: Vec3, time: number, reduced: boolean) {
+    let count = 0
+    function beam(source: Vec3, u: number, y: number, v: number, radius: number, id: number, glow: number) {
+      const hit = stagePoint(u, y, v)
+      const dx = hit[0] - source[0], dy = y - source[1], dz = hit[2] - source[2]
+      const x = eye[0] - source[0], ey = eye[1] - source[1], z = eye[2] - source[2]
+      const t = clamp((x * dx + ey * dy + z * dz) / (dx * dx + dy * dy + dz * dz), 0, 1)
+      const distance = (x - dx * t) ** 2 + (ey - dy * t) ** 2 + (z - dz * t) ** 2
+      const fade = smoothstep(.55, 4, distance)
+      if (!fade) return
+      outdoorBeams.set([...source, ...hit, id < 0 ? .028 : .15, radius, radius * 1.35, id, glow, fade], count++ * beamInstanceSize)
+    }
+    const sway = reduced ? 0 : Math.sin(time * .83)
+    for (const { u, y, id, direction, source } of stageLamps) {
+      const side = Math.sign(u)
+      if (direction === 'sky') {
+        if (!reduced) beam(source, side * (21 + 6 * sway), 37, 5, 1.8, id, .31)
+      } else if (direction === 'down') {
+        const shift = reduced ? 0 : Math.sin(time * 1.07 + u * .31)
+        beam(source, u * 1.28 + shift * 6, 0, 16 + shift * 6, 1.1, id, .32)
+      } else {
+        beam(source, side * (reduced ? 12 : 7 + 9 * Math.sin(time * .94 + y * .29)), 0, 7 + y * 1.22, 1.25, id, .34)
+        if (!reduced && direction === 'fan') {
+          const pulse = smoothstep(.05, .4, Math.sin(time * .93 + side * .4))
+          if (pulse > 0) {
+            for (let j = 0; j < fanSize; j++) {
+              const t = j / (fanSize - 1)
+              beam(source, side * (16 - 32 * t), 3 + 2 * sway + 2 * t, 30, .065, side < 0 ? -2 : -3, .63 * pulse)
+            }
+          }
+        }
+      }
+    }
+    begin(camera, eye, time, reduced)
+    drawBeams(outdoorBeams, count, true)
+  }
+
   return {
     texture,
+    outdoor,
     draw(hall: BerghainHall, camera: CameraMatrix, eye: Vec3, time: number, fixtures?: Float32Array) {
       if (room !== hall) setRoom(hall)
-      gl.useProgram(program)
-      gl.uniformMatrix4fv(projection, false, camera.viewProjection)
-      gl.uniform1f(effectTime, time)
-      gl.uniform1i(steady, Number(!fixtures))
-      gl.uniform1i(map, effectTextureUnit)
-      gl.uniform3fv(beamEye, eye)
-      gl.activeTexture(gl.TEXTURE0 + effectTextureUnit)
-      gl.bindTexture(gl.TEXTURE_2D, texture)
-      gl.activeTexture(gl.TEXTURE0)
-      gl.enable(gl.BLEND)
-      gl.depthMask(false)
+      begin(camera, eye, time, !fixtures)
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.uniform1i(mode, 1)
       gl.uniform3fv(right, camera.right)
@@ -165,18 +227,7 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
           )
         }
       }
-      // Keep additive light over opaque geometry and write coverage over
-      // the transparent video aperture so the compositor preserves the beams.
-      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-      gl.uniform1i(mode, 0)
-      gl.uniform1f(beamFloor, hall.floor)
-      gl.bindVertexArray(beamArray)
-      gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer)
-      gl.bufferData(gl.ARRAY_BUFFER, instances.subarray(0, activeInstances * beamInstanceSize), gl.DYNAMIC_DRAW)
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, geometry.count, activeInstances)
-      gl.bindVertexArray(null)
-      gl.depthMask(true)
-      gl.disable(gl.BLEND)
+      drawBeams(instances, activeInstances)
     },
     close() {
       gl.deleteTexture(texture)

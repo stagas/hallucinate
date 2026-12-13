@@ -18,9 +18,14 @@ import bodyVertex from './glsl/avatar-surface.vert'
 import hairVertex from './glsl/hair.vert'
 import hallFragment from './glsl/hall.frag'
 import hallVertex from './glsl/hall.vert'
+import stageFragment from './glsl/open-air.frag'
+import stageVertex from './glsl/open-air.vert'
 import bodyFragment from './glsl/studio-body.frag'
 import hairFragment from './glsl/studio-hair.frag'
 import { backdropVertex, marquee } from './marquee.ts'
+import { buildOpenAirStage } from './open-air-mesh.ts'
+import { openAirPlacement, openAirScreen, stageFrame } from './open-air.ts'
+import { createTree, treeUniforms } from './tree.ts'
 import type { HairRenderMesh, Player, Vec3 } from './types.ts'
 import { indoors, interior, screen } from './venue.ts'
 import { setupCharacterBoxArray, setupVertexArray } from './vertex-array-setup.ts'
@@ -33,6 +38,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   const dances = createCharacterDances(signal)
   const first = dances.load(1, 'high')
   const artwork = createCharacterArtwork(gl, signal, Promise.resolve(prepareCharacterArtwork()), hair.then(h => h.shadows))
+  const tree = createTree(gl, signal)
   const effects = createBerghainEffects(gl)
   const exterior = createExterior(gl, effects.texture)
   const doors = createBerghainDoors(gl)
@@ -66,6 +72,16 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   gl.generateMipmap(gl.TEXTURE_2D)
   const roomArray = gl.createVertexArray()
   setupVertexArray({ gl, array: roomArray, buffer: gl.createBuffer(), data: interior, stride: 44, usage: gl.STATIC_DRAW })
+  const stage = pass(stageVertex, stageFragment)
+  const stageArray = gl.createVertexArray(), mesh = buildOpenAirStage()
+  setupVertexArray({ gl, array: stageArray, buffer: gl.createBuffer(), data: mesh.data, stride: 44, usage: gl.STATIC_DRAW })
+  for (const shader of [stage, body, hairPass]) {
+    gl.useProgram(shader.program)
+    gl.uniform4f(shader.uniform('stageFrame'), ...stageFrame)
+    if (shader !== stage) treeUniforms(gl, shader.program)
+  }
+  gl.useProgram(stage.program)
+  gl.uniform3f(stage.uniform('screen'), openAirScreen.half, openAirScreen.bottom, openAirScreen.top)
   const boxArray = gl.createVertexArray(), instances = gl.createBuffer()
   const geometry = createCharacterBoxGeometry()
   setupCharacterBoxArray({
@@ -82,7 +98,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   gl.uniform4f(room.uniform('mirror'), ...mirrorCenter, clubMirrorRadius)
   const mode = body.uniform('avatarSurfaceMode')
   const visible: Player[] = [], activeHair: HairRenderMesh[] = []
-  const [{ rig }, { meshes }] = await Promise.all([assets, hair, artwork.ready, first])
+  const [{ rig }, { meshes }, drawTree] = await Promise.all([assets, hair, tree, artwork.ready, first])
   const hairGpu = meshes.map(mesh => createHairRenderMesh(gl, mesh))
   const draw = createPartyDraw(rig, meshes, dances.clips)
   const dancerBuffers = new Map<DancerBatch, ReturnType<typeof createDancerBuffer>>()
@@ -97,13 +113,15 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     steady: boolean,
     preview = false,
     item?: CharacterPreviewItem,
-    exteriorVisible = false
+    exteriorVisible = false,
+    stageTime = songTime
   ) {
-    const data = draw(character, players, eye, time, songTime, preview, item)
+    const data = draw(character, players, eye, time, songTime, preview, item, stageTime)
     if (item) fitAvatarThumbnail(matrix, data.vertices)
     body.use(matrix, songTime, eye, preview)
     gl.uniform1i(body.uniform('steady'), Number(steady))
     gl.uniform1i(body.uniform('exteriorVisible'), Number(exteriorVisible))
+    if (exteriorVisible) gl.uniform1f(body.uniform('stageTime'), stageTime)
     artwork.bind(body.program)
     gl.uniform1i(mode, 2)
     for (const batch of data.batches) {
@@ -120,6 +138,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     hairPass.use(matrix, songTime, eye, preview)
     gl.uniform1i(hairPass.uniform('steady'), Number(steady))
     gl.uniform1i(hairPass.uniform('exteriorVisible'), Number(exteriorVisible))
+    if (exteriorVisible) gl.uniform1f(hairPass.uniform('stageTime'), stageTime)
     drawCharacterHair(gl, activeHair)
   }
 
@@ -152,7 +171,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       crowd: Player[],
       time: number,
       songTime: number,
-      playing: boolean,
+      stageTime: number,
+      playing: 'openAir' | 'club' | undefined,
       reduced: boolean,
       turns: number[] | undefined,
       outside: boolean,
@@ -160,6 +180,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     ) {
       const { viewProjection: matrix, frustum } = camera
       const showRoom = !outside || throughDoor
+      const { x, z } = openAirPlacement
+      const showStage = (outside || throughDoor) && boundsInFrustum(frustum, x - 54, 0, z - 54, x + 54, 40, z + 54)
       visible.length = 0
       function include(actor: Player) {
         const [x, y, z] = actor.position
@@ -170,20 +192,45 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       for (const actor of others) {
         if (throughDoor || indoors(actor.position[0], actor.position[2]) !== outside) include(actor)
       }
-      if (showRoom) { for (const actor of crowd) include(actor) }
+      for (const actor of crowd) {
+        if (indoors(actor.position[0], actor.position[2]) ? showRoom : showStage) include(actor)
+      }
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.enable(gl.DEPTH_TEST)
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
       const lights = reduced ? undefined : fixtures(hall, songTime)
-      if (outside || throughDoor) exterior(camera, eye, time, outside, songTime, lights)
+      if (outside || throughDoor) {
+        exterior(camera, eye, time, outside, songTime, lights)
+        drawTree(camera)
+      }
+      if (showStage) {
+        stage.use(matrix, stageTime, eye)
+        gl.uniform1i(stage.uniform('steady'), Number(reduced))
+        gl.uniform1i(stage.uniform('playing'), Number(playing === 'openAir'))
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, title)
+        gl.bindVertexArray(stageArray)
+        gl.drawArrays(gl.TRIANGLES, 0, mesh.opaque)
+      }
       if (turns) doors(matrix, turns, eye, .63, !showRoom)
       // Let opaque dancers occlude the more expensive mirror reflections.
-      people(matrix, eye, player, visible, time, songTime, reduced, false, undefined, outside || throughDoor)
+      people(matrix, eye, player, visible, time, songTime, reduced, false, undefined, outside || throughDoor, stageTime)
+      if (showStage) {
+        gl.useProgram(stage.program)
+        gl.bindVertexArray(stageArray)
+        gl.enable(gl.BLEND)
+        gl.depthMask(false)
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+        gl.drawArrays(gl.TRIANGLES, mesh.opaque, mesh.halos)
+        gl.depthMask(true)
+        gl.disable(gl.BLEND)
+        effects.outdoor(camera, eye, stageTime, reduced)
+      }
       if (!showRoom) return
       room.use(matrix, songTime, eye)
       gl.uniform1i(room.uniform('steady'), Number(reduced))
       gl.uniform3f(room.uniform('screen'), screen.half, screen.bottom, screen.top)
-      gl.uniform1i(room.uniform('playing'), Number(playing))
+      gl.uniform1i(room.uniform('playing'), Number(playing === 'club'))
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, menu)
       gl.activeTexture(gl.TEXTURE0)

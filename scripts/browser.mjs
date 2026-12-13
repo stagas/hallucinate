@@ -6,8 +6,10 @@ import { chromium } from 'playwright-core'
 import { spawnZ } from '../src/actors.ts'
 import { streetLooks } from '../src/character-style.ts'
 import { C_NICKNAME, encodeClientChat } from '../src/chat-protocol.ts'
-import { encodeClientMotion, protocolVersion, sceneToProtocol } from '../src/protocol.ts'
+import { stagePoint, stageYaw } from '../src/open-air.ts'
+import { angleToProtocol, encodeClientMotion, protocolVersion, sceneToProtocol } from '../src/protocol.ts'
 
+const openAir = process.env.STAGE === 'open-air'
 const store = mkdtempSync(join(tmpdir(), 'party-browser-'))
 const server = Bun.spawn([process.execPath, '--no-env-file', 'server.ts'], {
   env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PARTY_STORAGE: store },
@@ -21,11 +23,13 @@ function addGuest(url, i) {
   guests.push(socket)
   socket.onopen = () => {
     socket.send(encodeClientChat(C_NICKNAME, 'Guest ' + (i + 1)))
+    const u = (i % 8 - 3.5) * 1.5, row = Math.floor(i / 8) * 1.5
+    const [x, , z] = openAir ? stagePoint(u, 0, 25 - row) : [u, 0, spawnZ - 1.6 - row]
     socket.send(encodeClientMotion({
-      x: sceneToProtocol((i % 8 - 3.5) * 1.5),
-      y: sceneToProtocol(spawnZ - 1.6 - Math.floor(i / 8) * 1.5),
+      x: sceneToProtocol(x),
+      y: sceneToProtocol(z),
       height: 8,
-      angle: 128,
+      angle: openAir ? angleToProtocol(stageYaw - Math.PI) : 128,
       moving: false,
       idleClipIndex: i % 19 + 1,
       jetpackFlight: 'ground',
@@ -55,6 +59,10 @@ try {
       errors.push(error.message)
     })
     if (!process.env.LIVE_MUSIC) await page.route('https://www.youtube.com/**', route => route.abort())
+    if (openAir) {
+      const [x, , z] = stagePoint(0, 0, 30)
+      await page.addInitScript(position => localStorage.setItem('party-position', JSON.stringify(position)), { x, z, turn: stageYaw - Math.PI })
+    }
     await page.goto(url + '?fps&native', { waitUntil: 'domcontentloaded' })
     await page.waitForSelector('#hud:visible')
     return page
