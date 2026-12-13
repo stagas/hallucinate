@@ -1,0 +1,196 @@
+import type { createAvatarDesigner } from './avatar-designer.ts'
+import { avatarBackdropFragment, avatarThumbnailScene, createAvatarStudio, fitAvatarThumbnail } from './avatar-studio.ts'
+import { drinks, menuArtwork } from './bars.ts'
+import { createBerghainDoors } from './berghain-doors.ts'
+import { createBerghainEffects } from './berghain-effects.ts'
+import { createClubFixtures } from './berghain-lighting.ts'
+import { clubMirrorRadius, hall, mirrorCenter } from './berghain.ts'
+import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
+import { createCharacterArtwork, prepareCharacterArtwork } from './character-artwork.ts'
+import { loadCharacterAssets, prepareHairMeshes } from './character-assets.ts'
+import { createCharacterDances } from './character-dances.ts'
+import { type CharacterInput, type CharacterPreviewItem, createPartyDraw } from './character-draw.ts'
+import { drawCharacterBoxes, drawCharacterHair, uploadFloatBuffer } from './character-gpu.ts'
+import { createHairRenderMesh, updateHairInstances } from './character-hair.ts'
+import { createDancerBuffer, type DancerBatch } from './dancer-batch.ts'
+import { createExterior } from './exterior.ts'
+import bodyVertex from './glsl/avatar-surface.vert'
+import hairVertex from './glsl/hair.vert'
+import hallFragment from './glsl/hall.frag'
+import hallVertex from './glsl/hall.vert'
+import bodyFragment from './glsl/studio-body.frag'
+import hairFragment from './glsl/studio-hair.frag'
+import { backdropVertex, marquee } from './marquee.ts'
+import type { HairRenderMesh, Player, Vec3 } from './types.ts'
+import { indoors, interior, screen } from './venue.ts'
+import { setupCharacterBoxArray, setupVertexArray } from './vertex-array-setup.ts'
+import { createCharacterBoxGeometry, createProgram, createSceneContext, programUniformLocation } from './webgl.ts'
+
+export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSignal) {
+  const gl = createSceneContext(canvas)
+  const assets = loadCharacterAssets()
+  const hair = prepareHairMeshes(['pants', 'skirt', 'modern'])
+  const dances = createCharacterDances(signal)
+  const first = dances.load(1, 'high')
+  const artwork = createCharacterArtwork(gl, signal, Promise.resolve(prepareCharacterArtwork()), hair.then(h => h.shadows))
+  const effects = createBerghainEffects(gl)
+  const exterior = createExterior(gl, effects.texture)
+  const doors = createBerghainDoors(gl)
+  const fixtures = createClubFixtures()
+  const studio = createAvatarStudio(gl)
+  function pass(vertex: string, fragment: string) {
+    const program = createProgram(gl, vertex, fragment)
+    const uniform = (name: string) => programUniformLocation(gl, program, name)
+    const vp = uniform('viewProjection'), clock = uniform('time'), position = uniform('eye'), studio = uniform('inStudio')
+    return {
+      program,
+      uniform,
+      use(matrix: Float32Array, time: number, eye: Vec3, preview = false) {
+        gl.useProgram(program)
+        gl.uniformMatrix4fv(vp, false, matrix)
+        gl.uniform1f(clock, time)
+        gl.uniform3fv(position, eye)
+        gl.uniform1i(studio, Number(preview))
+      }
+    }
+  }
+  const room = pass(hallVertex, hallFragment), body = pass(bodyVertex, bodyFragment), hairPass = pass(hairVertex, hairFragment)
+  const backdrop = pass(backdropVertex, avatarBackdropFragment)
+  const floorShadow = backdrop.uniform('floorShadow')
+  if (!floorShadow) throw new Error('Missing floor shadow')
+  const previewPass = { program: backdrop.program, floorShadow }
+  const title = marquee(gl)
+  const menu = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, menu)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, menuArtwork(drinks, 6, 4))
+  gl.generateMipmap(gl.TEXTURE_2D)
+  const roomArray = gl.createVertexArray()
+  setupVertexArray({ gl, array: roomArray, buffer: gl.createBuffer(), data: interior, stride: 44, usage: gl.STATIC_DRAW })
+  const boxArray = gl.createVertexArray(), instances = gl.createBuffer()
+  const geometry = createCharacterBoxGeometry()
+  setupCharacterBoxArray({
+    gl,
+    array: boxArray,
+    geometry,
+    geometryBuffer: gl.createBuffer(),
+    indexBuffer: gl.createBuffer(),
+    instanceBuffer: instances,
+    instanceStride: 68
+  })
+  gl.useProgram(room.program)
+  gl.uniform1i(room.uniform('menu'), 1)
+  gl.uniform4f(room.uniform('mirror'), ...mirrorCenter, clubMirrorRadius)
+  const mode = body.uniform('avatarSurfaceMode')
+  const visible: Player[] = [], activeHair: HairRenderMesh[] = []
+  const [{ rig }, { meshes }] = await Promise.all([assets, hair, artwork.ready, first])
+  const hairGpu = meshes.map(mesh => createHairRenderMesh(gl, mesh))
+  const draw = createPartyDraw(rig, meshes, dances.clips)
+  const dancerBuffers = new Map<DancerBatch, ReturnType<typeof createDancerBuffer>>()
+
+  function people(
+    matrix: Float32Array,
+    eye: Vec3,
+    character: CharacterInput,
+    players: Player[],
+    time: number,
+    songTime: number,
+    steady: boolean,
+    preview = false,
+    item?: CharacterPreviewItem,
+    exteriorVisible = false
+  ) {
+    const data = draw(character, players, eye, time, songTime, preview, item)
+    if (item) fitAvatarThumbnail(matrix, data.vertices)
+    body.use(matrix, songTime, eye, preview)
+    gl.uniform1i(body.uniform('steady'), Number(steady))
+    gl.uniform1i(body.uniform('exteriorVisible'), Number(exteriorVisible))
+    artwork.bind(body.program)
+    gl.uniform1i(mode, 2)
+    for (const batch of data.batches) {
+      let drawBatch = dancerBuffers.get(batch)
+      if (!drawBatch) dancerBuffers.set(batch, drawBatch = createDancerBuffer(gl))
+      drawBatch(batch)
+    }
+    if (data.boxes.length) {
+      gl.uniform1i(mode, 1)
+      uploadFloatBuffer(gl, instances, data.boxes)
+      drawCharacterBoxes(gl, boxArray, geometry.count, data.boxes.length / 17, 0)
+    }
+    updateHairInstances(gl, hairGpu, data.hair, undefined, activeHair)
+    hairPass.use(matrix, songTime, eye, preview)
+    gl.uniform1i(hairPass.uniform('steady'), Number(steady))
+    gl.uniform1i(hairPass.uniform('exteriorVisible'), Number(exteriorVisible))
+    drawCharacterHair(gl, activeHair)
+  }
+
+  return {
+    meshes,
+    dances,
+    portrait(canvas: HTMLCanvasElement, player: Player) {
+      const tile = { canvas, style: player.style, field: 'hairIndex' as const }
+      const { matrix, scene } = avatarThumbnailScene(tile, 96)
+      gl.enable(gl.DEPTH_TEST)
+      studio.thumbnail(canvas, () => people(matrix, scene.camera.position, scene.character, [], 0, 0, false, true), 96)
+    },
+    design(designer: ReturnType<typeof createAvatarDesigner>, time: number) {
+      const { viewport, floorShadow, scene, matrix } = designer.preview(canvas)
+      studio.preview(canvas, previewPass, viewport, floorShadow, designer.previewOpacity, () => {
+        people(matrix, scene.camera.position, scene.character, [], time, 0, false, true)
+      })
+      const tile = designer.nextThumbnail()
+      if (tile) {
+        const { matrix, scene } = avatarThumbnailScene(tile)
+        gl.enable(gl.DEPTH_TEST)
+        studio.thumbnail(tile.canvas, () => people(matrix, scene.camera.position, scene.character, [], 0, 0, false, true, scene.previewItem))
+      }
+    },
+    party(
+      camera: CameraMatrix,
+      eye: Vec3,
+      player: Player,
+      others: Iterable<Player>,
+      crowd: Player[],
+      time: number,
+      songTime: number,
+      playing: boolean,
+      reduced: boolean,
+      turns: number[] | undefined,
+      outside: boolean,
+      throughDoor: boolean
+    ) {
+      const { viewProjection: matrix, frustum } = camera
+      const showRoom = !outside || throughDoor
+      visible.length = 0
+      function include(actor: Player) {
+        const [x, y, z] = actor.position
+        // Cull only outside the view, with room for outstretched limbs and accessories.
+        if (!boundsInFrustum(frustum, x - 1.65, y - .7, z - 1.65, x + 1.65, y + 2.8, z + 1.65)) return
+        visible.push(actor)
+      }
+      for (const actor of others) {
+        if (throughDoor || indoors(actor.position[0], actor.position[2]) !== outside) include(actor)
+      }
+      if (showRoom) { for (const actor of crowd) include(actor) }
+      gl.viewport(0, 0, canvas.width, canvas.height)
+      gl.enable(gl.DEPTH_TEST)
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      const lights = reduced ? undefined : fixtures(hall, songTime)
+      if (outside || throughDoor) exterior(camera, eye, time, outside, songTime, lights)
+      if (turns) doors(matrix, turns, eye, .63, !showRoom)
+      // Let opaque dancers occlude the more expensive mirror reflections.
+      people(matrix, eye, player, visible, time, songTime, reduced, false, undefined, outside || throughDoor)
+      if (!showRoom) return
+      room.use(matrix, songTime, eye)
+      gl.uniform1i(room.uniform('steady'), Number(reduced))
+      gl.uniform3f(room.uniform('screen'), screen.half, screen.bottom, screen.top)
+      gl.uniform1i(room.uniform('playing'), Number(playing))
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, menu)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, title)
+      gl.bindVertexArray(roomArray)
+      gl.drawArrays(gl.TRIANGLES, 0, interior.length / 11)
+      effects.draw(hall, camera, eye, songTime, lights)
+    }
+  }
+}

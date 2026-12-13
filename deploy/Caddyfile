@@ -1,0 +1,5 @@
+# Import this file from the host Caddyfile. Set PARTY_DOMAIN in Caddy's environment.
+{$PARTY_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3041
+}

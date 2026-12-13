@@ -1,0 +1,309 @@
+import { createCrowd, createPlayer, spawnZ } from './actors.ts'
+import { createAvatarDesigner } from './avatar-designer.ts'
+import { createClubVideo, venueVolume } from './berghain-video.ts'
+import { doorX, hall } from './berghain.ts'
+import { boundsInFrustum } from './camera-matrix.ts'
+import { characterSoleHeight } from './character-data.ts'
+import { readAvatarSettings, resolvePlayerStyle, saveAvatarSettings, streetLooks } from './character-style.ts'
+import { createChatBubbles, nicknameColor } from './chat-bubbles.ts'
+import { chatHistoryMax, normalizeChatText } from './chat-protocol.ts'
+import { createControls } from './controls.ts'
+import { staffForBars, updateStaff } from './crowd-motion.ts'
+import { danceCount } from './dance-assets.ts'
+import { sweepBuilding } from './entrance-camera.ts'
+import { connect } from './multiplayer.ts'
+import { profileAvatarKey } from './profile-storage.ts'
+import { createRenderer } from './render.ts'
+import { restorePosition, trackPosition } from './saved-position.ts'
+import { indoors, screen } from './venue.ts'
+import { createWorldOverlay } from './world-overlay.ts'
+
+function element<T extends HTMLElement = HTMLElement>(id: string) {
+  const node = document.getElementById(id)
+  if (!node) throw new Error('Missing ' + id)
+  return node as T
+}
+const canvas = element<HTMLCanvasElement>('scene')
+const loading = element('loading')
+const lifetime = new AbortController()
+const { signal } = lifetime
+if (import.meta.hot) import.meta.hot.dispose(() => lifetime.abort())
+
+export async function start() {
+  const renderer = await createRenderer(canvas, signal)
+  const hud = element('hud'), online = element('online'), prompt = element('prompt')
+  const settings = element<HTMLDialogElement>('settings')
+  const reduced = element<HTMLInputElement>('reduced')
+  const fps = element('fps'), counter = element<HTMLInputElement>('counter')
+  const portrait = element<HTMLCanvasElement>('portrait')
+  const panel = element('chat-window'), log = element('messages'), chatToggle = element('chat-toggle')
+  const unread = chatToggle.querySelector('i')
+  const message = element<HTMLInputElement>('message')
+  const overlay = createWorldOverlay(element('overlay'))
+  const bubbles = createChatBubbles(overlay)
+  const saved = readAvatarSettings()
+  const seed = Math.floor(Math.random() * 9000) + 1000
+  let nickname = localStorage.getItem('party-name') || 'Dancer ' + seed
+  localStorage.setItem('party-name', nickname)
+  const initialStyle = localStorage.getItem(profileAvatarKey) ? saved.style : streetLooks[seed % streetLooks.length].style
+  const player = createPlayer(initialStyle, [0, characterSoleHeight, spawnZ], seed)
+  const restored = restorePosition(player)
+  const savePosition = trackPosition(player, signal)
+  const staff = staffForBars()
+  const crowd = [...createCrowd(), ...staff]
+  const video = createClubVideo(canvas, signal)
+  video.mountControls(element('audio'))
+  const initialLevel = venueVolume(player.position, 0)
+  video.update(initialLevel > 0, indoors(player.position[0], player.position[2]), initialLevel)
+  signal.addEventListener('abort', () => {
+    video.close()
+    overlay.close()
+  })
+
+  // Safari's on-screen keyboard moves the visual viewport without resizing the layout.
+  const viewport = window.visualViewport
+  if (viewport) {
+    function keyboardInset() {
+      const covered = innerHeight - viewport!.height - viewport!.offsetTop
+      panel.style.setProperty('--keyboard', Math.max(0, covered) + 'px')
+    }
+    viewport.addEventListener('resize', keyboardInset, { signal })
+    viewport.addEventListener('scroll', keyboardInset, { signal })
+  }
+  function showChat(open: boolean) {
+    panel.hidden = !open
+    chatToggle.hidden = open
+    chatToggle.setAttribute('aria-expanded', String(open))
+    if (open) {
+      if (unread) unread.hidden = true
+      log.scrollTop = log.scrollHeight
+      message.focus({ preventScroll: true })
+    } else canvas.focus()
+  }
+  chatToggle.onclick = () => showChat(true)
+  element('close-chat').onclick = () => showChat(false)
+  const network = connect(player, nickname, crowd, restored, {
+    pushDoor(index, angle) {
+      controls.hinges.receivePush(index, angle, player.position)
+    },
+    status(count) {
+      online.textContent = count ? count + ' online' : 'Reconnecting…'
+      online.classList.toggle('offline', !count)
+      message.placeholder = count ? 'Message everyone…' : 'Reconnecting…'
+    },
+    reset() {
+      log.replaceChildren()
+      bubbles.reset()
+    },
+    leave: bubbles.remove,
+    message(chat, history) {
+      const scroll = history || log.scrollTop + log.clientHeight + 20 >= log.scrollHeight || chat.id === network.self
+      const line = document.createElement('li'), name = document.createElement('b')
+      name.textContent = chat.nickname
+      name.style.color = nicknameColor(chat.nickname)
+      line.append(name, '  ' + chat.text)
+      log.append(line)
+      if (log.childElementCount > chatHistoryMax) log.firstElementChild?.remove()
+      if (scroll) log.scrollTop = log.scrollHeight
+      if (!history) {
+        bubbles.show(chat)
+        if (unread && panel.hidden && chat.id !== network.self) unread.hidden = false
+      }
+    }
+  }, signal)
+  const send = element<HTMLFormElement>('send')
+  message.onkeydown = event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+    event.preventDefault()
+    if (!event.repeat && message.value.trim()) send.requestSubmit()
+  }
+  send.onsubmit = event => {
+    event.preventDefault()
+    if (!message.value.trim()) return
+    try {
+      if (network.chat(normalizeChatText(message.value))) message.value = ''
+    } catch {
+      message.setCustomValidity('Use one line of text.')
+      message.reportValidity()
+    }
+    message.focus()
+  }
+  message.oninput = () => message.setCustomValidity('')
+  const danceButton = element('dance')
+  let dance = saved.danceIndex, lastDance = dance || 1
+  function select(index: number) {
+    dance = index
+    if (dance) {
+      lastDance = dance
+      renderer.dances.load(dance, 'high')
+    }
+    danceButton.setAttribute('aria-pressed', String(!!dance))
+    danceButton.setAttribute('aria-label', dance ? 'Stop dancing' : 'Start dancing')
+    danceButton.dataset.dance = String(dance)
+    saveAvatarSettings(player.style, dance)
+  }
+  const next = () => select(dance % danceCount + 1)
+  select(dance)
+  element('next').onclick = next
+  element('previous').onclick = () => select(dance <= 1 ? danceCount : dance - 1)
+  danceButton.onclick = () => select(dance ? 0 : lastDance)
+  for (let i = 2; i <= 8; i++) renderer.dances.load(i)
+  const controls = createControls(
+    canvas,
+    player,
+    crowd,
+    network,
+    element('player-controls'),
+    element('destination-controls'),
+    () => !settings.open && !designer.active && document.activeElement !== message,
+    next,
+    signal
+  )
+  const designer = createAvatarDesigner({
+    signal,
+    trigger: element<HTMLButtonElement>('avatar'),
+    scene: canvas,
+    getStyle: () => player.style,
+    getHair: () => renderer.meshes,
+    getNickname: () => nickname,
+    onOpen() {
+      controls.reset()
+      showChat(false)
+    },
+    onNicknameChange(name) {
+      localStorage.setItem('party-name', name)
+      nickname = name
+      network.rename(name)
+    },
+    onChange(style) {
+      player.style = style
+      player.resolvedStyle = resolvePlayerStyle(style)
+      saveAvatarSettings(style, dance)
+    },
+    onClose() {
+      renderer.portrait(portrait, player)
+      canvas.focus()
+    }
+  })
+  signal.addEventListener('abort', () => designer.close())
+  renderer.portrait(portrait, player)
+  const savedMotion = localStorage.getItem('party-reduced')
+  reduced.checked = savedMotion === null ? matchMedia('(prefers-reduced-motion: reduce)').matches : savedMotion === 'true'
+  reduced.onchange = () => localStorage.setItem('party-reduced', String(reduced.checked))
+  counter.checked = new URLSearchParams(location.search).has('fps')
+  fps.hidden = !counter.checked
+  counter.onchange = () => fps.hidden = !counter.checked
+  element('help').onclick = () => {
+    controls.reset()
+    settings.showModal()
+  }
+  const full = element('fullscreen')
+  full.hidden = !document.fullscreenEnabled
+  full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
+  window.addEventListener('keydown', event => {
+    if (settings.open || designer.active || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+    if (event.key === 'Escape') showChat(false)
+    if (event.target === message) return
+    if (event.code === 'KeyP') designer.open()
+    if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
+      event.preventDefault()
+      showChat(true)
+    }
+  }, { signal })
+  window.addEventListener('pointerdown', event => {
+    if (event.target === canvas || event.target === canvas.parentElement) {
+      if (controls.mobile.visible && !panel.hidden) showChat(false)
+      canvas.focus({ preventScroll: true })
+    }
+  }, { signal, capture: true })
+
+  let last = 0, sampled = 0, frames = 0, scale = 1, smoothFrames = 0
+  const native = new URLSearchParams(location.search).has('native')
+  function frame(stamp: number) {
+    if (signal.aborted) return
+    const dt = Math.min(.05, (stamp - last) / 1000)
+    last = stamp
+    if (!sampled) sampled = stamp
+    if (stamp - sampled >= 1200) {
+      const rate = frames * 1000 / (stamp - sampled)
+      fps.textContent = Math.round(rate) + ' FPS · ' + canvas.width + '×' + canvas.height
+      if (!native && !designer.active && !document.hidden) {
+        smoothFrames = rate > 57 ? smoothFrames + 1 : 0
+        if (rate < 49) scale = Math.max(.65, scale - .1)
+        if (smoothFrames >= 5) {
+          scale = Math.min(1, scale + .05)
+          smoothFrames = 0
+        }
+      }
+      sampled = stamp
+      frames = 0
+    }
+    frames++
+    const w = innerWidth, h = innerHeight
+    const ratio = Math.min(devicePixelRatio, Math.sqrt(1366 * 768 / (w * h))) * (designer.active ? 1 : scale)
+    const width = Math.round(w * ratio), height = Math.round(h * ratio)
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width
+      canvas.height = height
+    }
+    updateStaff(staff, Date.now() / 1000)
+    const action = controls.update(dt, dance)
+    savePosition(stamp)
+    if (prompt.hidden === !!action) prompt.hidden = !action
+    if (action) prompt.textContent = (controls.mobile.visible ? '×' : 'E') + '  ' + action
+    network.update(stamp, dt)
+    const opening = controls.hinges.opening(hall)
+    const level = venueVolume(player.position, opening)
+    video.update(level > 0, indoors(player.position[0], player.position[2]), level)
+    if (designer.active) {
+      video.hide()
+      renderer.design(designer, stamp * .001)
+    } else {
+      const { camera, eye } = controls
+      const matrix = camera.viewProjection
+      const outside = !indoors(eye[0], eye[2]) || eye[1] > hall.height
+      const entranceInView = boundsInFrustum(camera.frustum, doorX - 2.5, 0, -2.4, doorX + 2.5, 4, 2.4)
+      const throughDoor = entranceInView && opening > .015 && (!outside || eye[2] >= 0)
+      const visible = (!outside || throughDoor) && eye[2] > screen.z
+      const playing = visible && video.project(matrix, screen.corners)
+      if (!visible) video.hide()
+      const song = video.danceTime(stamp)
+      for (const actor of network.peers.values()) if (actor.idleClipIndex) renderer.dances.load(actor.idleClipIndex)
+      renderer.party(
+        camera,
+        eye,
+        player,
+        network.peers.values(),
+        crowd,
+        stamp * .001,
+        song,
+        playing,
+        reduced.checked,
+        entranceInView ? controls.hinges.turns() : undefined,
+        outside,
+        throughDoor
+      )
+      bubbles.update(matrix, stamp, w, h, network.self, player, '', true, network.peers, network.names, ({ position: [x, y, z] }) => {
+        if (!outside && z < -3 && eye[2] < -3 && indoors(x, z)) return true
+        const head: [number, number, number] = [x, y + 1.6, z]
+        return sweepBuilding(eye, head, 0) === 1 && controls.hinges.sweepLeaves(eye, head, .01) === 1
+      })
+      overlay.paint(w, h, Math.min(devicePixelRatio, 2))
+    }
+    requestAnimationFrame(frame)
+  }
+  canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault()
+    loading.textContent = 'Restoring graphics…'
+    loading.hidden = false
+    lifetime.abort()
+  })
+  canvas.addEventListener('webglcontextrestored', () => location.reload())
+  frame(performance.now())
+  loading.hidden = true
+  hud.hidden = false
+  canvas.focus()
+  document.addEventListener('visibilitychange', () => {
+    sampled = frames = 0
+  })
+}

@@ -1,0 +1,19 @@
+{
+  "lineWidth": 150,
+  "indentWidth": 2,
+  "excludes": [
+    "dist/**",
+    "node_modules/**",
+    "storage/**"
+  ],
+  "typescript": {
+    "preferSingleLine": false,
+    "semicolons": "asi",
+    "trailingCommas": "never",
+    "quoteStyle": "preferSingle",
+    "quoteProps": "asNeeded"
+  },
+  "plugins": [
+    "./node_modules/@dprint/typescript/plugin.wasm"
+  ]
+}

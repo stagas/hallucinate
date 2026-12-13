@@ -1,0 +1,140 @@
+@import "tailwindcss";
+@import "./mobile-controls.css";
+@theme {
+  --color-guide-gold: #d3ff46;
+  --color-guide-edge: #d3ff46;
+  --color-guide-text: #f7f6fc;
+  --color-guide-muted: #c5c2d4;
+  --color-guide-line: #ffffff28;
+  --color-guide-well: #0e0e16;
+  --color-guide-selected: #424a2b;
+}
+:root {
+  color-scheme: dark;
+  --acid: #d3ff46;
+  --city-viewport-height: 100dvh;
+  --margin: clamp(16px,2vw,32px);
+  --edge: 1px solid #ffffff36;
+  --foot: max(var(--margin), env(safe-area-inset-bottom));
+  font: 15px/1.35 Inter, system-ui, sans-serif;
+  background: #000;
+  color: #fff;
+}
+body { background: #000; height: 100dvh; overflow: hidden; overscroll-behavior: none; user-select: none }
+button { cursor: pointer }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-offset: 3px }
+[hidden] { display: none !important }
+#venue, #scene, #overlay, #loading, #hud { position: fixed; inset: 0; width: 100%; height: 100dvh; touch-action: none }
+#scene { z-index: 1; cursor: grab; outline: none }
+#scene:active { cursor: grabbing }
+#overlay { z-index: 2; pointer-events: none }
+#hud { touch-action: auto; z-index: 3; pointer-events: none; background: linear-gradient(#000000a6, transparent 17%, transparent 79%, #0000009c) }
+#hud button,#chat-window { pointer-events: auto }
+#loading { display: grid; place-content: center; justify-items: center; gap: 20px; background: #000; z-index: 100; color: #bbb7ca }
+#loading canvas { position: absolute; inset: 0; width: 100%; height: 100% }
+#hud > header, #bar { position: absolute; left: max(var(--margin),env(safe-area-inset-left)); right: max(var(--margin),env(safe-area-inset-right)); display: flex; align-items: center; gap: 9px }
+#hud > header { top: max(var(--margin),env(safe-area-inset-top)) }
+.brand { display: flex; align-items: center; gap: .14em; color: var(--acid); font: italic 1000 2.45rem/.95 Arial,sans-serif; letter-spacing: -.08em; -webkit-text-stroke: .036em; transform: scaleX(1.05); transform-origin: left center }
+.brand img { height: .88em }
+.location { display: grid; border-left: 1px solid #fff5; margin-left: 18px; padding-left: 18px; line-height: 1.25; text-shadow: 0 1px 5px #000 }
+#online { color: #dddbe5; font-size: 12px; margin-top: 3px }
+#online::before,#chat-toggle i { content: ''; display: inline-block; vertical-align: 1px; border-radius: 100%; background: var(--acid); width: 7px; height: 7px; margin-right: 6px }
+#online.offline::before { background: #ffa062 }
+#fps { font: 12px monospace; margin-left: 10px }
+#audio { margin-left: auto }
+#hud > header svg, #bar svg { fill: none; width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round }
+.tool, .surface, #settings { background: #0c0b15e6; border: var(--edge); border-radius: 13px; box-shadow: 0 4px 16px #0003 }
+.tool { width: 43px; height: 43px; display: grid; place-items: center; font-size: 24px; border-radius: 50% }
+#bar { bottom: var(--foot); justify-content: space-between; font-weight: 650; font-size: 14px; letter-spacing: -.015em }
+#bar .surface:not(#chat-window) { display: flex; height: 52px; gap: 11px; align-items: center }
+#bar kbd { font: 500 11px/19px system-ui; color: #cbc9d8; padding: 0 6px; background: #fff1; border: 1px solid #ffffff20; border-radius: 5px; margin-left: 8px }
+#avatar { padding: 0 12px 0 8px }
+#bar #avatar kbd { margin-left: 0 }
+#portrait { width: 36px; height: 36px; background: #50405e; border-radius: 9px }
+#bar #media-controls { position: absolute; left: 50%; transform: translateX(-50%); gap: 0; padding: 4px; background: #0d0a15ec }
+#media-controls button { display: flex; align-items: center; height: 100%; gap: 7px; justify-content: center; border-radius: 9px; width: 37px }
+#media-controls #dance { width: 56px; color: #101109; background: var(--acid); font-weight: 750 }
+#media-controls #dance[aria-pressed=false] { background: #353240; color: white }
+#prompt { position: absolute; bottom: 21%; left: 50%; transform: translateX(-50%); background: #0a0913d9; padding: 9px 16px; border-radius: 10px; font-size: 14px; font-weight: bold }
+#chat-toggle { position: relative; padding: 0 13px }
+#chat-toggle i { position: absolute; top: -3px; right: -3px; margin: 0; width: 10px; height: 10px }
+#chat-window { z-index: 4; width: min(358px,100dvw - 32px); padding: 14px; position: absolute; bottom: 0; background: #0b0a15f2; touch-action: auto }
+.chat-header { display: flex; justify-content: space-between; align-items: center; color: var(--acid); padding-bottom: 10px; border-bottom: var(--edge) }
+#close-chat { font-size: 24px; line-height: 1; color: white; padding: 0 5px }
+#messages { height: min(210px,32dvh); overflow: auto; overflow-wrap: anywhere; font-weight: 400; user-select: text; touch-action: pan-y }
+#messages:empty::after { content: "No messages yet. Say hi to everyone."; color: #a3a1b4; display: block; padding: 12px 0 }
+#messages li { margin: 8px 0 }
+#send { display: flex; align-items: center; border: var(--edge); border-radius: 9px; overflow: hidden; background: #fff1 }
+#message { padding: 10px; flex: 1; outline: none; min-width: 0; font-weight: 400; font-size: 16px }
+#send button { padding: 10px; color: var(--acid) }
+#settings { margin: auto; width: min(370px,94dvw); max-height: 90dvh; padding: 22px; background: #12111b; color: white }
+#settings::backdrop { background: #03030ac9 }
+#settings form { float: right }
+#settings h2 { font-size: 22px; font-weight: bold; margin-bottom: 18px }
+#settings dl { display: grid; grid-template-columns: auto auto; gap: 9px; font-size: 14px; padding: 10px 0 18px }
+#settings dd { text-align: right; color: var(--acid) }
+#settings label { display: flex; justify-content: space-between; border-top: var(--edge); padding: 12px 0 }
+#settings input { accent-color: var(--acid); width: 18px }
+#settings footer { color: #bcb8c9; font-size: 12px; margin-top: 12px; line-height: 1.8 }
+#settings a { text-decoration: underline }
+#player-controls, #destination-controls { position: fixed; pointer-events: none }
+body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall) { visibility: hidden }
+.guide-panel { border: var(--edge); border-radius: 15px; background: #1a1826; color: var(--color-guide-text) }
+.guide-keycap { background: var(--acid); color: #17141e; border-radius: 4px }
+.guide-title { font-weight: 850; color: var(--acid) }
+.phosphor-icon { display: inline-block; fill: currentColor; width: 1.15em; height: 1.15em; flex: none; vertical-align: -.2em; pointer-events: none }
+@media (hover:hover) {
+  .tool:hover,button.surface:hover,#media-controls button:hover { border-color: #ffffffe0; background: #39344a }
+  #media-controls #dance:hover { background: #e2ff87 }
+}
+@media (pointer:coarse),(max-width:760px) {
+  :root { --margin: 12px }
+  #bar kbd,#fullscreen { display: none }
+  #hud > header { gap: 6px }
+  .brand { font-size: 1.72rem }
+  .location { padding-left: 10px; margin-left: 9px }
+  #online { font-size: 11px }
+  .tool { width: 38px; height: 38px }
+  #hud > header svg, #bar svg { width: 19px; height: 19px }
+  #bar .surface:not(#chat-window) { height: 44px; padding: 4px }
+  #bar #chat-toggle { padding: 0 12px }
+  #bar #media-controls { gap: 0 }
+  #media-controls #dance { width: 98px }
+  #player-controls:has(> #mobile-joystick:not([hidden])),#destination-controls:has(> #mobile-actions:not([hidden])) { bottom: calc(var(--foot) + 52px) }
+  #chat-window { bottom: max(52px, var(--keyboard, 0px)); z-index: 4 }
+  #hud:has(#chat-window:not([hidden])) :is(#player-controls,#destination-controls) { visibility: hidden }
+
+  #prompt { bottom: 34% }
+  #fps { position: absolute; top: 49px; margin: 0 }
+}
+@media (pointer:coarse) and (max-height:510px) {
+  #player-controls:has(> #mobile-joystick:not([hidden])) { left: 6px }
+  #destination-controls:has(> #mobile-actions:not([hidden])) { right: 12px }
+  #bar { left: 50%; right: auto; width: 300px; transform: translateX(-50%) }
+  #chat-window { left: 50%; transform: translateX(-50%) }
+  #prompt { bottom: 24% }
+}
+#audio button:not([data-silent]) .silent,#audio [data-silent] .sound { display: none }
+#audio [data-silent] { color: var(--acid) }
+
+@media (max-width: 355px) {
+  #media-controls button { width: 30px }
+  #media-controls #dance { width: 42px }
+  #bar #chat-toggle { padding: 0 9px }
+  .brand { font-size: 1.48rem }
+}
+#audio [data-retry]::after, #audio [data-native]::after {
+  content: 'Retry music';
+  position: absolute;
+  top: calc(100% + 6px);
+  color: var(--acid);
+  background: #0c0b15e6;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font: 600 12px system-ui;
+  white-space: nowrap;
+}
+#audio [data-native]::after { content: 'Continue muted' }
+
+.avatar-swatch .phosphor-icon { color: white; filter: drop-shadow(0 1px 2px #000b) }
+.avatar-swatch[aria-pressed=false] .phosphor-icon { display: none }

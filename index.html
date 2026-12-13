@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" style="background:#000">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" href="/party.svg">
+  <title>Party</title>
+  <script type="module" src="/src/boot.ts"></script>
+</head>
+<body>
+  <main id="venue">
+    <canvas id="scene" tabindex="0" aria-label="Party dance floor"></canvas>
+    <div id="overlay"></div>
+  </main>
+  <div id="hud" hidden>
+    <header>
+      <div class="brand"><img src="/party.svg" alt="">PARTY</div>
+      <div class="location"><span id="online">Connecting…</span></div>
+      <output id="fps" hidden></output>
+      <div id="audio"></div>
+      <button class="tool" id="fullscreen" title="Full screen" aria-label="Full screen">
+        <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+      </button>
+      <button class="tool" id="help" title="Controls and settings" aria-label="Controls and settings">
+        <svg viewBox="0 0 24 24"><path d="M3 8h4m4 0h10M3 16h10m4 0h4"/><circle cx="9" cy="8" r="2.3"/><circle cx="15" cy="16" r="2.3"/></svg>
+      </button>
+    </header>
+    <div id="prompt" hidden></div>
+    <div id="player-controls"></div>
+    <div id="destination-controls"></div>
+    <div id="bar">
+      <section id="chat" aria-label="Global chat">
+        <button id="chat-toggle" class="surface" aria-label="Global chat" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path d="M20.5 11.5c0 4.5-3.8 8-8.5 8-1.6 0-3-.3-4.1-.9L3 20l1.5-4.5a7.3 7.3 0 0 1-1-4c0-4.4 3.8-8 8.5-8s8.5 3.6 8.5 8Z"/><path d="M8 11.5h.2m3.7 0h.2m3.7 0h.2"/></svg>
+          <i hidden></i><kbd>Enter</kbd>
+        </button>
+        <div id="chat-window" class="surface" hidden>
+          <div class="chat-header">Chat<button id="close-chat" aria-label="Close chat">×</button></div>
+          <ol id="messages" role="log" aria-live="polite"></ol>
+          <form id="send">
+            <input id="message" aria-label="Message everyone" placeholder="Message everyone…" maxlength="120" autocomplete="off" enterkeyhint="send" required>
+            <button type="submit" aria-label="Send"><svg viewBox="0 0 24 24"><path d="m3 4 18 8-18 8 3-8Zm3 8h14"/></svg></button>
+          </form>
+        </div>
+      </section>
+      <div id="media-controls" class="surface">
+        <button id="previous" aria-label="Previous dance"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
+        <button id="dance" aria-label="Toggle dancing">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="m3 3 3 5 6 1 5 2 4-4M12 9l-2 6 4 1 3 6M10 15l-4 6"/></svg>
+        </button>
+        <button id="next" aria-label="Next dance"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
+      </div>
+      <button id="avatar" class="surface" title="Design your avatar (P)" aria-label="Design your avatar">
+        <canvas id="portrait" width="72" height="72" aria-hidden="true"></canvas>
+        <kbd>P</kbd>
+      </button>
+    </div>
+  </div>
+  <dialog id="settings">
+    <form method="dialog"><button class="tool" aria-label="Close settings">×</button></form>
+    <h2>Controls</h2>
+    <dl>
+      <dt>Move</dt><dd>WASD · Arrows · Stick</dd>
+      <dt>Walk to a spot</dt><dd>Click or tap</dd>
+      <dt>Orbit</dt><dd>Drag</dd>
+      <dt>Zoom</dt><dd>Scroll or pinch</dd>
+      <dt>Jump</dt><dd>Space · B · △</dd>
+      <dt>Next dance / sit at bar</dt><dd>E · ×</dd>
+      <dt>Avatar</dt><dd>P</dd>
+      <dt>Chat</dt><dd>Enter</dd>
+    </dl>
+    <label>Reduce flashing lights <input type="checkbox" id="reduced"></label>
+    <label>Show frame rate <input type="checkbox" id="counter"></label>
+    <footer>Music by <a href="https://hoer.live/" target="_blank" rel="noopener">HÖR Berlin</a> via YouTube</footer>
+  </dialog>
+  <div id="loading" role="status" aria-label="Joining Party"><canvas aria-hidden="true"></canvas></div>
+</body>
+</html>

@@ -1,0 +1,21 @@
+[Unit]
+Description=Party multiplayer server
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=party
+WorkingDirectory=/srv/party/current
+Environment=HOST=127.0.0.1 PORT=3041 NODE_ENV=production PARTY_STORAGE=/var/lib/party
+ExecStart=/usr/local/bin/bun --no-env-file server.ts
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

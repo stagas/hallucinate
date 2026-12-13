@@ -1,0 +1,56 @@
+# Party
+
+Party is a single-room WebGL2 multiplayer club based on Outlaw Berlin. A black industrial shell surrounds the Berghain main hall. Tall windows pick up the colors, movement and strobe pulses of nearby ceiling lights. The **Reduce flashing lights** setting keeps the windows steady. Walk into the double doors between the bars to push them open in either direction. The exterior has flat ground and a twilight sky. Walking into the 144 dancers nudges them aside for everyone in the room. One bartender works each of the two counters by the entrance. Only connected players count as online and participate in global chat.
+
+## Run locally
+
+Use Bun 1.4 or newer, Bash, tar and a WebGL2 browser. The lockfile pins Vite 8 and the Tailwind and GLSL plugins.
+
+```sh
+bun install --frozen-lockfile
+bun run dev
+```
+
+Open the URL Vite prints, normally http://localhost:5173. For a phone on the same Wi-Fi use the computer's LAN IP and Vite port. Vite proxies /api and /ws to Bun at 127.0.0.1:3001. Set PORT before starting dev if that port is in use. Keep the dev server on a trusted network.
+
+For a production build run `bun run build` then `bun start`. Bun serves the entire app on the same origin. HOST defaults to 127.0.0.1, PORT to 3001 and PARTY_STORAGE to ./storage. The app creates its own SQLite files there. Run one Bun process per party so all guests share one WebSocket room.
+
+## Controls
+
+| Action | Keyboard / mouse | Phone |
+| --- | --- | --- |
+| Move | WASD, IJKL or arrow keys | Left joystick |
+| Walk to a point | Click the floor | Tap the floor |
+| Orbit and zoom | Drag and scroll | Drag and pinch |
+| Jump | Space or B | Triangle |
+| Next dance, sit or stand by a stool | E | Cross |
+| Previous, toggle or next dance | Bottom controls | Bottom controls |
+| Avatar and nickname | P or portrait | Portrait |
+| Order at a bar | Click a shelf emoji | Tap a shelf emoji |
+| Global chat | Enter to type or send, Esc to close | Speech bubble and send |
+| Music | Speaker | Speaker |
+
+The settings button offers reduced flashing and a frame counter. The hall includes strobe lights. The system reduced-motion preference enables reduced flashing on first use. Your position, nickname, outfit, saved looks and dance are local to this browser. Names are self-selected. Selecting a drink posts its emoji in chat and above your avatar. Global chat is public and the server keeps the latest 100 messages. There is no account system or moderation dashboard.
+
+## Music and synchronization
+
+Party uses Berlin's HÖR Berlin playlist and a separate SQLite playback schedule. The server start time drives the dance clock. The YouTube embedded player loads at the current offset. Tap the speaker or the YouTube play control if autoplay is blocked. An unavailable embed can cause that client to try another queued set. If playback fails the stage continues with an animated sign and the speaker offers retry. YouTube access, embed permissions and browser media rules still apply. Party does not host recordings.
+
+Movement uses Berlin's versioned binary WebSocket packets, a join snapshot, changed state at up to 15 Hz, interpolation, heartbeat and automatic reconnection. Chat appears over the sender for four seconds. The production reverse proxy needs to forward the original Host and WebSocket upgrade.
+
+## Checks and performance
+
+* `bun test` exercises real Bun sockets, protocol validation, chat, movement, appearance updates and SQLite persistence in a temporary directory.
+* `bun run test:browser` builds and launches a temporary production server and installed Google Chrome. It uses a desktop and a touch-emulated phone. The default run blocks the external YouTube script so it can also test the failure path.
+* `bun run bench` adds two 360-frame samples on a single 1366×768 desktop after the second client leaves. Set GUESTS=24 to simulate 24 dancing WebSocket guests and LIVE_MUSIC=1 to allow YouTube requests. The output includes whether the video wall was visible at the end of each sample. Set SHOTS to an existing directory for screenshots.
+
+Use `?fps` to see frame rate and internal resolution. The normal mode caps the framebuffer at about 1.05 million pixels, reduces resolution under sustained load down to 65% of that starting scale, and recovers when there is headroom. `?fps&native` disables dynamic scaling for comparisons. The renderer uses full-detail avatars at every distance, instanced body parts and indexed crowd meshes shared between dance samples. Closed doors let the renderer skip drawing the indoor crowd and beams when the camera is outside. The windows use the same fixture data and song clock, even beyond earshot.
+
+## Deploy on Linux
+
+1. Run `bun run package` from a clean checkout. It tests, type-checks, builds and writes party.tar.gz. This includes the corresponding source archive available at /api/source. Keep local secrets outside the source directories.
+2. On the host, install Bun as /usr/local/bin/bun, systemd, curl, tar and Caddy. Copy party.tar.gz and deploy/release.sh to the host. Run `sudo bash release.sh /path/to/party.tar.gz`. The script installs party.service, switches /srv/party/current to the new release and checks http://127.0.0.1:3041/api/health. A failed health check restores the previous release if available.
+3. Point the domain's DNS to the host. Include deploy/Caddyfile in the host Caddy configuration, replacing `{$PARTY_DOMAIN}` with the domain or setting PARTY_DOMAIN in Caddy's service environment. Validate and reload Caddy. Allow inbound HTTP and HTTPS. Keep port 3041 on loopback.
+4. Check /api/health, /api/source, music playback and two simultaneous clients over HTTPS. The service uses a systemd dynamic user and persists the playback queue and chat under /var/lib/party across releases. Stop the service before copying those databases for a cold backup.
+
+The release tarball runs without a node_modules directory. The server uses Bun's built-in SQLite and WebSocket support. See [credits](CREDITS.md) and [license](LICENSE).

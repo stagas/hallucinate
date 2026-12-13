@@ -1,0 +1,159 @@
+#player-controls:has(> #mobile-joystick:not([hidden])),
+#destination-controls:has(> #mobile-actions:not([hidden])) {
+  --mobile-control-inset: 20px;
+  bottom: calc(var(--mobile-control-inset) + env(safe-area-inset-bottom, 0px));
+}
+
+#player-controls:has(> #mobile-joystick:not([hidden])) {
+  left: calc(var(--mobile-control-inset) + env(safe-area-inset-left, 0px));
+}
+
+#destination-controls:has(> #mobile-actions:not([hidden])) {
+  right: calc(var(--mobile-control-inset) + env(safe-area-inset-right, 0px));
+}
+
+#mobile-joystick {
+  --mobile-stick-area: 172px;
+  --mobile-stick-cap: 74px;
+  --mobile-stick-base: 76px;
+  --mobile-stick-travel: 44px;
+  width: var(--mobile-stick-area);
+  height: var(--mobile-stick-area);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-stick-base,
+.mobile-stick-cues {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.mobile-stick-base {
+  width: var(--mobile-stick-base);
+  height: var(--mobile-stick-base);
+  opacity: .70;
+  background: radial-gradient(circle, #191a18 0 55%, #353733 57% 77%, #222420 79% 100%);
+  box-shadow: inset 0 1px 1px #fff3, inset 0 -2px 1px #0009, 0 2px 3px #0004;
+}
+
+.mobile-stick-cues {
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+}
+
+.mobile-stick-cue svg {
+  position: absolute;
+  top: 0;
+  left: 43.75%;
+  width: 12.5%;
+  height: 12.5%;
+  overflow: visible;
+}
+
+.mobile-stick-cue-normal {
+  color: #f8e9d4;
+  opacity: .92;
+}
+
+.mobile-stick-cue-highlight {
+  color: #ffb08d;
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+
+.mobile-stick-cue.active .mobile-stick-cue-highlight {
+  opacity: 1;
+}
+
+.mobile-stick-cap {
+  width: var(--mobile-stick-cap);
+  height: var(--mobile-stick-cap);
+  color: #d65b48;
+  box-shadow: 0 3px 4px #0005;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  transition: transform 110ms ease-out;
+}
+
+#mobile-joystick.dragging .mobile-stick-cap {
+  transition: none;
+}
+
+#mobile-actions {
+  --mobile-action-size: 80px;
+}
+
+.mobile-action {
+  width: var(--mobile-action-size);
+  height: var(--mobile-action-size);
+  transform: scale(1);
+  transition: transform 80ms ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-action[data-symbol="x"] { color: #3e94ad; }
+.mobile-action[data-symbol="triangle"] { color: #459e78; }
+.mobile-action:focus-visible { outline: 2px solid white; }
+
+.mobile-action:is(.pressed, :active) {
+  transform: scale(.91);
+}
+
+.mobile-action svg,
+.mobile-stick-cap svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.mobile-action-face {
+  opacity: .58;
+  transition: opacity 80ms ease-out;
+}
+
+.mobile-action:is(.pressed, :active) .mobile-action-face {
+  opacity: .83;
+}
+
+@media (max-width: 420px) {
+  #player-controls:has(> #mobile-joystick:not([hidden])),
+  #destination-controls:has(> #mobile-actions:not([hidden])) {
+    --mobile-control-inset: 14px;
+  }
+
+  #mobile-joystick {
+    --mobile-stick-area: 158px;
+    --mobile-stick-cap: 66px;
+    --mobile-stick-base: 68px;
+  }
+
+  #mobile-actions {
+    --mobile-action-size: 68px;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 350px), (max-height: 330px) {
+  #mobile-joystick {
+    --mobile-stick-area: 140px;
+    --mobile-stick-cap: 58px;
+    --mobile-stick-base: 60px;
+    --mobile-stick-travel: 40px;
+  }
+
+  #mobile-actions {
+    --mobile-action-size: 60px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-stick-cap,
+  .mobile-stick-cue-highlight,
+  .mobile-action,
+  .mobile-action-face {
+    transition: none;
+  }
+}

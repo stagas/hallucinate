@@ -1,0 +1,34 @@
+{
+  "name": "party",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "concurrently --kill-others -n web,app -c cyan,yellow \"bun run dev:web\" \"bun run dev:app\"",
+    "dev:web": "vite",
+    "dev:app": "bash scripts/source.sh && bun --watch server.ts",
+    "build": "tsc && vite build && bash scripts/source.sh",
+    "start": "bun server.ts",
+    "preview": "bun server.ts",
+    "test": "bun test",
+    "package": "bun test && bun run build && bash scripts/package.sh",
+    "test:browser": "bun run build && bun scripts/browser.mjs",
+    "bench": "BENCH=1 bun run test:browser"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2",
+    "meshoptimizer": "^1.0.0"
+  },
+  "devDependencies": {
+    "@dprint/typescript": "^0.104.2",
+    "@tailwindcss/vite": "^4",
+    "@types/bun": "^1",
+    "concurrently": "^9",
+    "playwright-core": "^1.66.0",
+    "tailwindcss": "^4",
+    "typescript": "^6",
+    "vite": "^8",
+    "vite-plugin-glsl": "^1.6.4"
+  }
+}

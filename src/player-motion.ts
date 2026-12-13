@@ -1,0 +1,129 @@
+import { doorX, hall } from './berghain.ts'
+import { characterHeight, characterSoleHeight } from './character-data.ts'
+import { fallPoseEnd, gravity, jumpApex, jumpDuration, jumpEndSpeed, jumpOffset } from './character-jump.ts'
+import type { crowdContact } from './crowd-motion.ts'
+import { collideRoom } from './room-collision.ts'
+import { createSwingDoorPhysics, type DoorObstacle } from './swing-doors.ts'
+import type { Vec3 } from './types.ts'
+import { floorAt, walkable } from './venue.ts'
+
+const stepHeight = .2
+const radius = .19
+type Flight = { kind: 'jump'; takeoff: number; elapsed: number } | { kind: 'fall'; speed: number }
+
+export function createPlayerMotion(
+  position: Vec3,
+  contact?: ReturnType<typeof crowdContact>,
+  height = () => characterHeight,
+  hinges = createSwingDoorPhysics()
+) {
+  hinges.update(hall, position, 0, false, position, .18)
+  let doors: DoorObstacle[] | undefined
+  function underLintel(x: number, z: number) {
+    return Math.abs(z) < .5 && Math.abs(x - doorX) < hall.doorWidth / 2
+  }
+  let flight: Flight | undefined
+  let dirX = 0, dirZ = 0
+
+  function resolveMove(x: number, z: number, people = contact?.people) {
+    const step = flight ? 0 : stepHeight
+    const point = collideRoom(position, x, z, step, radius, people, doors)
+    if (!walkable(...point)) return
+    if (underLintel(...point) && position[1] + height() > hall.doorHeight) return
+    const floor = floorAt(...point, radius) + characterSoleHeight
+    if (floor > position[1] + step) return
+    const progress = (point[0] - position[0]) * dirX + (point[1] - position[2]) * dirZ
+    return { point, floor, progress }
+  }
+
+  function commitMove(move: ReturnType<typeof resolveMove>) {
+    if (!move || move.progress <= .0001) return false
+    position[0] = move.point[0]
+    position[2] = move.point[1]
+    if (!flight) {
+      if (move.floor < position[1] - stepHeight) flight = { kind: 'fall', speed: 0 }
+      else position[1] = move.floor
+    }
+    return true
+  }
+
+  // CityVibe local-character.ts checks one full stride. Only yield to a
+  // pedestrian the player would actually reach after colliding with props.
+  function advance(stride: number) {
+    const x = position[0] + dirX * stride, z = position[2] + dirZ * stride
+    doors = Math.abs(position[2]) < 5 ? hinges.obstacles(position, [x, position[1], z]) : undefined
+    if (contact?.touches(position, x, z, height())) {
+      const clear = resolveMove(x, z, [])
+      if (clear && clear.progress > .0001) {
+        const sidestep = contact.nudge(position, clear.point, dirX, dirZ)
+        if (sidestep) {
+          const shifted = resolveMove(x - dirZ * sidestep, z + dirX * sidestep)
+          if (shifted && (flight || shifted.floor >= position[1] - stepHeight) && commitMove(shifted)) return
+        }
+      }
+    }
+    if (commitMove(resolveMove(x, z))) return
+    const xMove = resolveMove(x, position[2])
+    const zMove = resolveMove(position[0], z)
+    commitMove(xMove && zMove ? (xMove.progress > zMove.progress ? xMove : zMove) : xMove ?? zMove)
+  }
+
+  function descend(height: number) {
+    const floor = floorAt(position[0], position[2], radius) + characterSoleHeight
+    if (height <= floor + 1e-6) {
+      position[1] = floor
+      flight = undefined
+    } else position[1] = height
+  }
+
+  return {
+    hinges,
+    jump() {
+      if (!flight) flight = { kind: 'jump', takeoff: position[1], elapsed: 0 }
+    },
+    get airTime() {
+      if (!flight) return undefined
+      // Hold the last airborne pose until contact. Both local and remote
+      // avatars use this clip time alongside their actual world height.
+      const time = flight.kind === 'jump' ? flight.elapsed : jumpApex + flight.speed / gravity
+      return Math.min(time, fallPoseEnd)
+    },
+    move(dt: number, vx: number, vz: number) {
+      if (!flight && !vx && !vz) return
+      const speed = Math.hypot(vx, vz)
+      if (speed) {
+        dirX = vx / speed
+        dirZ = vz / speed
+        contact?.gather(position, 1 + speed * dt)
+      }
+      for (let remaining = dt; remaining > 1e-8;) {
+        const jump = flight?.kind === 'jump' ? flight : undefined
+        const rising = jump && jump.elapsed < jumpApex
+        const end = rising ? jumpApex : jumpDuration
+        const step = Math.min(remaining, .02, jump ? end - jump.elapsed : Infinity)
+        remaining -= step
+
+        // Clear obstacles on the way up, then check for landing at the
+        // destination so crossing a platform edge never snaps to the floor.
+        if (jump) jump.elapsed += step
+        if (jump && rising) {
+          position[1] = jump.takeoff + jumpOffset(jump.elapsed)
+          if (underLintel(position[0], position[2]) && position[1] + height() > hall.doorHeight) {
+            position[1] = hall.doorHeight - height() - .02
+            flight = { kind: 'fall', speed: 0 }
+          }
+        }
+        if (speed) advance(speed * step)
+
+        if (jump && !rising) {
+          descend(jump.takeoff + jumpOffset(jump.elapsed))
+          if (flight && jump.elapsed >= jumpDuration) flight = { kind: 'fall', speed: jumpEndSpeed }
+        } else if (flight?.kind === 'fall') {
+          const drop = (flight.speed + gravity * step / 2) * step
+          flight.speed += gravity * step
+          descend(position[1] - drop)
+        }
+      }
+    }
+  }
+}

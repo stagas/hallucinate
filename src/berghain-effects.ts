@@ -1,0 +1,190 @@
+import { createClubBeamGeometry, createClubSmokeMap } from './berghain-effect-geometry.ts'
+import { type BerghainHall, clubLights, clubScreen } from './berghain.ts'
+import type { CameraMatrix } from './camera-matrix.ts'
+import { packSmoke } from './geometry.ts'
+import sceneEffectsFragment from './glsl/effects.frag'
+import sceneEffectsVertex from './glsl/effects.vert'
+import { clamp, mix, smoothstep } from './math.ts'
+import type { Vec3 } from './types.ts'
+import { setupVertexArray } from './vertex-array-setup.ts'
+import { createProgram, programUniformLocation } from './webgl.ts'
+const effectTextureUnit = 1
+
+const laserRays = 21
+const beamInstanceSize = 12
+const quad = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]
+
+function random(seed: number) {
+  const value = Math.sin(seed * 127.1) * 43758.5453123
+  return value - Math.floor(value)
+}
+
+export function createBerghainEffects(gl: WebGL2RenderingContext) {
+  const texture = createClubSmokeMap(gl)
+  const program = createProgram(gl, sceneEffectsVertex, sceneEffectsFragment)
+  const beamArray = gl.createVertexArray(), beamBuffer = gl.createBuffer(), instanceBuffer = gl.createBuffer()
+  const smokeArray = gl.createVertexArray(), smokeBuffer = gl.createBuffer()
+  const geometry = createClubBeamGeometry()
+  gl.bindVertexArray(beamArray)
+  gl.bindBuffer(gl.ARRAY_BUFFER, beamBuffer)
+  gl.bufferData(gl.ARRAY_BUFFER, geometry.data, gl.STATIC_DRAW)
+  for (const slot of [0, 1]) {
+    gl.enableVertexAttribArray(slot)
+    gl.vertexAttribPointer(slot, 4, gl.FLOAT, false, 32, slot * 16)
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer)
+  for (const [slot, size, offset] of [[2, 3, 0], [3, 3, 12], [4, 3, 24], [6, 3, 36]]) {
+    gl.enableVertexAttribArray(slot)
+    gl.vertexAttribPointer(slot, size, gl.FLOAT, false, beamInstanceSize * Float32Array.BYTES_PER_ELEMENT, offset)
+    gl.vertexAttribDivisor(slot, 1)
+  }
+  gl.bindVertexArray(null)
+  const uniform = (name: string) => programUniformLocation(gl, program, name)
+  const steady = uniform('steady')
+  const projection = uniform('viewProjection'), effectTime = uniform('time')
+  const map = uniform('effectTexture'), beamEye = uniform('beamEye'), beamFloor = uniform('beamFloor')
+  const right = uniform('cameraRight'), up = uniform('cameraUp')
+  const mode = uniform('effectMode')
+  let room: BerghainHall | undefined
+  let smokeCount = 0
+  let lights: { x: number; z: number; top: Vec3 }[] = []
+  let instances = new Float32Array(0)
+
+  function setRoom(hall: BerghainHall) {
+    room = hall
+    const count = Math.round(hall.width * hall.depth / 30)
+    smokeCount = count * quad.length
+    const patches = new Float32Array(smokeCount * 11)
+    let offset = 0
+    for (let seed = 1; seed <= count; seed++) {
+      const x = mix(-0.41, 0.41, random(seed * 11.7)) * hall.width
+      const z = mix(-hall.depth + 5.4, -3.7, random(seed * 31.3))
+      const center = hall.point(x, mix(0.35, 2.1, random(seed * 19.1) ** 1.8), z)
+      const width = mix(2.2, 6.8, random(seed * 47.9)), height = mix(0.95, 3.4, random(seed * 61.5))
+      const opacity = mix(0.10, 0.26, random(seed * 73.3))
+      for (const [u, v] of quad) {
+        patches.set(packSmoke(center, u * width / 2, v * height / 2, opacity, seed, (u + 1) / 2, (v + 1) / 2), offset)
+        offset += 11
+      }
+    }
+    setupVertexArray({ gl, array: smokeArray, buffer: smokeBuffer, data: patches, stride: 44, usage: gl.STATIC_DRAW })
+    lights = clubLights(hall)
+    instances = new Float32Array((lights.length + 2 * laserRays) * beamInstanceSize)
+  }
+
+  return {
+    texture,
+    draw(hall: BerghainHall, camera: CameraMatrix, eye: Vec3, time: number, fixtures?: Float32Array) {
+      if (room !== hall) setRoom(hall)
+      gl.useProgram(program)
+      gl.uniformMatrix4fv(projection, false, camera.viewProjection)
+      gl.uniform1f(effectTime, time)
+      gl.uniform1i(steady, Number(!fixtures))
+      gl.uniform1i(map, effectTextureUnit)
+      gl.uniform3fv(beamEye, eye)
+      gl.activeTexture(gl.TEXTURE0 + effectTextureUnit)
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.enable(gl.BLEND)
+      gl.depthMask(false)
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      gl.uniform1i(mode, 1)
+      gl.uniform3fv(right, camera.right)
+      gl.uniform3fv(up, camera.up)
+      gl.bindVertexArray(smokeArray)
+      gl.drawArrays(gl.TRIANGLES, 0, smokeCount)
+
+      let activeInstances = 0
+      for (const [index, light] of lights.entries()) {
+        const offset = index * 3
+        const level = fixtures?.[offset + 2] ?? 1
+        if (level === 0) continue
+        const x = !fixtures ? light.x : clamp(light.x + fixtures[offset], -hall.width * 0.43, hall.width * 0.43)
+        const z = !fixtures ? light.z : clamp(light.z + fixtures[offset + 1], -hall.depth + 3.6, -2.8)
+        const y = z > hall.stage - 3.3 && z < hall.stage + 3.3 && Math.abs(x) < hall.width * 0.38 ? 0.66 : 0
+        // Fade fixtures that would cover the entire view when the camera enters the cone.
+        const t = clamp((eye[1] - y) / (light.top[1] - y), 0, 1)
+        const d2 = (eye[0] - mix(x, light.x, t)) ** 2 + (eye[2] - mix(z, light.z, t)) ** 2
+        if (d2 < 1.5) continue
+        const fade = smoothstep(1.5, 6, d2)
+        instances.set([...light.top, x, y, z, 0.105, 0.80, 0.98, index + 1, 0.25, level * fade], activeInstances++ * beamInstanceSize)
+      }
+      const screen = clubScreen(hall)
+      for (let projectorIndex = 0; fixtures && projectorIndex < 2; projectorIndex++) {
+        const side = projectorIndex * 2 - 1
+        const projectorTime = time + projectorIndex * 4.5
+        // Seed each time slot so the bursts are independent of frame rate.
+        const slot = Math.floor(projectorTime / 5)
+        const seed = slot * 19.73 + projectorIndex * 83.19 + 1
+        const start = random(seed) * 1.4
+        const duration = mix(1.2, 3.2, random(seed + 7.31))
+        const age = projectorTime % 5 - start
+        if (age <= 0 || age >= duration) continue
+        const intensity = smoothstep(0, 0.12, age) * smoothstep(0, 0.18, duration - age)
+        const projector = hall.point(side * (screen.half + 0.45), screen.top + 0.45, screen.z + 0.36)
+        const cue = projectorTime / 3
+        const shape = Math.floor(cue) % 3
+        const nextShape = (shape + 1) % 3
+        const morph = smoothstep(0.64, 1, cue % 1)
+        const spread = 0.59 + 0.31 * Math.sin(projectorTime * 1.45)
+        const centerX = hall.width * 0.075 * Math.sin(projectorTime * 0.72)
+        const centerZ = -hall.depth * (0.25 + 0.055 * Math.cos(projectorTime * 0.83))
+        const dipTime = projectorTime % 12
+        const dip = smoothstep(9.0, 10.0, dipTime) * (1 - smoothstep(10.4, 11.5, dipTime))
+        // The near dance floor sits under the long rear-wall sweeps. Swing one
+        // projector down across the stage on alternating bursts as well.
+        const progress = age / duration
+        const cross = (slot + projectorIndex) % 2 === 0
+          ? smoothstep(.04, .35, progress) * (1 - smoothstep(.65, .96, progress))
+          : 0
+        const height = 4.8 + 0.65 * Math.sin(projectorTime * 0.9)
+        const radius = 0.035 + 0.055 * spread
+        const laserId = -1 - Math.floor(projectorTime / 2.25) % 4
+        for (let ray = 0; ray < laserRays; ray++) {
+          const across = 2 * ray / (laserRays - 1) - 1
+          const angle = Math.PI * across + projectorTime * 0.8
+          const star = 0.73 + 0.27 * Math.cos(5 * Math.PI * across)
+          const xs = [across, Math.cos(angle), Math.cos(angle) * star]
+          const zs = [0.24 * Math.sin(across * 3 + projectorTime * 2), Math.sin(angle), Math.sin(angle) * star]
+          const x = side * (centerX + hall.width * 0.36 * spread * mix(xs[shape], xs[nextShape], morph))
+          const z = centerZ + hall.depth * 0.135 * spread * mix(zs[shape], zs[nextShape], morph)
+          const dx = mix(x, x * .55 - side * 4, cross) - projector[0]
+          const dz = mix(z, screen.z + 14 + (z - centerZ) * .32, cross) - projector[2]
+          // The local hall is axis-aligned and the projector faces the rear wall.
+          const sideWall = dx === 0 ? Infinity : (Math.sign(dx) * hall.width * .5 - projector[0]) / dx
+          const wall = Math.min(sideWall, -projector[2] / dz)
+          const rise = hall.floor - projector[1]
+          const slope = mix((rise + height) / wall, rise, Math.max(dip, cross))
+          const floor = rise / slope
+          // Put wall-bound tips behind the wall so the depth test clips the full beam.
+          const end = Math.min(wall + 0.15 / Math.hypot(dx, dz), floor)
+          const hit = [projector[0] + dx * end, projector[1] + slope * end, projector[2] + dz * end]
+          instances.set(
+            [...projector, ...hit, radius * 0.25, radius, radius * 1.2, laserId, 0.62 * intensity, 1],
+            activeInstances++ * beamInstanceSize
+          )
+        }
+      }
+      // Keep additive light over opaque geometry and write coverage over
+      // the transparent video aperture so the compositor preserves the beams.
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      gl.uniform1i(mode, 0)
+      gl.uniform1f(beamFloor, hall.floor)
+      gl.bindVertexArray(beamArray)
+      gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer)
+      gl.bufferData(gl.ARRAY_BUFFER, instances.subarray(0, activeInstances * beamInstanceSize), gl.DYNAMIC_DRAW)
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, geometry.count, activeInstances)
+      gl.bindVertexArray(null)
+      gl.depthMask(true)
+      gl.disable(gl.BLEND)
+    },
+    close() {
+      gl.deleteTexture(texture)
+      gl.deleteVertexArray(beamArray)
+      gl.deleteVertexArray(smokeArray)
+      gl.deleteBuffer(beamBuffer)
+      gl.deleteBuffer(smokeBuffer)
+      gl.deleteBuffer(instanceBuffer)
+    }
+  }
+}

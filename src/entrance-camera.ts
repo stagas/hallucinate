@@ -1,0 +1,84 @@
+import { doorX, hall } from './berghain.ts'
+import { createDoorwayCamera } from './camera-doorway.ts'
+import { cameraBetween, cameraRadius } from './camera-flight.ts'
+import { roofHeight, wallDepth } from './club-facade.ts'
+import type { createSwingDoorPhysics } from './swing-doors.ts'
+import { doorwayZ, leafThickness, leafWidth } from './swing-doors.ts'
+import type { Player, Vec3 } from './types.ts'
+import { indoors, orbitDistance } from './venue.ts'
+
+const half = hall.width / 2, jamb = hall.doorWidth / 2
+const side = half + wallDepth, back = -hall.depth - wallDepth
+const walls: [Vec3, Vec3][] = [
+  [[-side, 0, 0], [doorX - jamb, hall.height, wallDepth]],
+  [[doorX + jamb, 0, 0], [side, hall.height, wallDepth]],
+  [[doorX - jamb, hall.doorHeight - .07, 0], [doorX + jamb, hall.height, wallDepth]],
+  [[-side, 0, back], [-half, hall.height, 0]],
+  [[half, 0, back], [side, hall.height, 0]],
+  [[-half, 0, back], [half, hall.height, -hall.depth]],
+  [[-side, hall.height, back], [side, roofHeight, wallDepth]]
+]
+
+// The doorway flight is allowed through the aperture. The orbit still
+// respects the walls, even when the target is just outside the building.
+export function sweepBuilding(from: Vec3, to: Vec3, radius: number) {
+  let clear = 1
+  for (const [low, high] of walls) {
+    let entry = -Infinity, exit = Infinity
+    for (let i = 0; i < 3; i++) {
+      const d = to[i] - from[i]
+      const a = low[i] - radius - from[i], b = high[i] + radius - from[i]
+      if (!d) {
+        if (a > 0 || b < 0) {
+          exit = -Infinity
+          break
+        }
+      } else {
+        entry = Math.max(entry, (d > 0 ? a : b) / d)
+        exit = Math.min(exit, (d > 0 ? b : a) / d)
+      }
+    }
+    if (entry >= -1e-7 && exit >= entry) clear = Math.min(clear, Math.max(0, entry - 1e-5))
+  }
+  return clear
+}
+
+export function createEntranceCamera(hinges: ReturnType<typeof createSwingDoorPhysics>, position: Vec3, eye: Vec3) {
+  const door = createDoorwayCamera(sweepBuilding)
+  const width = leafWidth(hall.doorWidth, 2)
+  const swing = {
+    clearance: width + Math.abs(doorwayZ) + leafThickness / 2 + cameraRadius,
+    open: () => Math.sin(hinges.opening(hall)) * width > cameraRadius
+  }
+  const push = (from: Vec3, to: Vec3, radius: number) => hinges.cameraSweep(from, to, radius, position)
+  let previousZ = position[2]
+  return {
+    update(dt: number, guests?: ReadonlyMap<number, Player>) {
+      previousZ = position[2]
+      hinges.update(hall, position, dt, !!door.crossing, eye, cameraRadius, guests)
+    },
+    orbit(center: Vec3, vx: number, vy: number, vz: number, zoom: number, dt: number) {
+      const [x, y, z] = center
+      const inside = indoors(x, z)
+      if ((previousZ < 0) !== (z < 0) && Math.abs(x - doorX) < jamb) {
+        door.start({ point: [x, Math.min(y, 1.6), 0], normal: [0, z < 0 ? -1 : 1], swing }, eye)
+      }
+      const reach = inside ? orbitDistance(center, vx, vy, vz, zoom) : vy < 0 ? Math.min(zoom, (.18 - y) / vy) : zoom
+      let wanted: Vec3 = [x + vx * reach, y + vy * reach, z + vz * reach]
+      if (!inside) {
+        const clear = sweepBuilding(center, wanted, .23)
+        if (clear < 1) wanted = cameraBetween(center, wanted, clear)
+      }
+      const through = door.move(eye, center, wanted, dt, p => p, push)
+      const next = through ?? cameraBetween(center, wanted, hinges.sweepLeaves(center, wanted, cameraRadius))
+      eye[0] = next[0]
+      eye[1] = next[1]
+      eye[2] = next[2]
+      if (Math.hypot(eye[0] - x, eye[1] - y, eye[2] - z) < .05) {
+        eye[0] = x + vx * .08
+        eye[1] = y + vy * .08
+        eye[2] = z + vz * .08
+      }
+    }
+  }
+}

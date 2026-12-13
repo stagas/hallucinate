@@ -1,0 +1,316 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import playlist from '../server/berghain-playlist.json'
+import { createCrowd, spawnZ } from '../src/actors.ts'
+import { barTiles, drinks, pickDrink, tileZ } from '../src/bars.ts'
+import { hall } from '../src/berghain.ts'
+import { readBinaryResponse } from '../src/binary-response.ts'
+import { accessories, characterAgeIndex, normalizePlayerStyle, streetLooks, validatePlayerStyle } from '../src/character-style.ts'
+import { C_CHAT, C_NICKNAME, decodeChatMessage, decodeNickname, encodeClientChat, S_CHAT, S_CHAT_HISTORY, S_NICKNAME } from '../src/chat-protocol.ts'
+import { berghainPlaybackRoute, type ClubPlayback } from '../src/club-playback.ts'
+import { crowdContact, crowdPacket, decodeNudge, encodeNudge, staffForBars } from '../src/crowd-motion.ts'
+import { danceCount, danceFormat } from '../src/dance-assets.ts'
+import { createDancerBatch } from '../src/dancer-batch.ts'
+import { decodeDoorPush, doorPacket, encodeDoorPush } from '../src/door-protocol.ts'
+import { createPlayerMotion } from '../src/player-motion.ts'
+import {
+  decodeLeave,
+  decodeRoomState,
+  decodeServerMotion,
+  decodeSpawn,
+  encodeClientMotion,
+  type MotionPacket,
+  protocolVersion,
+  S_LEAVE,
+  S_MOTION,
+  S_ROOM_STATE,
+  S_SPAWN,
+  sceneToProtocol
+} from '../src/protocol.ts'
+import { floorAt, inside, orbitDistance, screen, seats, stageFront, stageTop, worldLimit } from '../src/venue.ts'
+
+const storage = mkdtempSync(join(tmpdir(), 'party-test-'))
+let server: Bun.Subprocess, url: URL
+
+async function start() {
+  const child = Bun.spawn([process.execPath, '--no-env-file', 'server.ts'], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PARTY_STORAGE: storage },
+    stdout: 'pipe',
+    stderr: 'inherit'
+  })
+  server = child
+  const { value } = await child.stdout.getReader().read()
+  url = new URL(new TextDecoder().decode(value).trim().split(' ').at(-1)!)
+}
+async function stop() {
+  server.kill()
+  await server.exited
+}
+beforeAll(start)
+afterAll(async () => {
+  await stop()
+  rmSync(storage, { recursive: true, force: true })
+})
+
+const motion: MotionPacket = {
+  x: 0,
+  y: sceneToProtocol(-46),
+  height: 8,
+  angle: 128,
+  idleClipIndex: 1,
+  moving: false,
+  jetpackFlight: 'ground'
+}
+
+async function joinRoom(name: string) {
+  const socket = new WebSocket('ws://' + url.host + '/ws?protocol=' + protocolVersion)
+  const inbox: DataView[] = []
+  socket.binaryType = 'arraybuffer'
+  socket.onmessage = event => inbox.push(new DataView(event.data))
+  socket.onopen = () => {
+    socket.send(encodeClientChat(C_NICKNAME, name))
+    socket.send(encodeClientMotion({ ...motion, style: streetLooks[7].style }))
+  }
+  async function take(type: number) {
+    for (let i = 0; i < 250; i++) {
+      const index = inbox.findIndex(packet => packet.getUint8(0) === type)
+      if (index >= 0) return inbox.splice(index, 1)[0]
+      await Bun.sleep(4)
+    }
+    throw new Error('No packet ' + type + ' for ' + name)
+  }
+  const state = decodeRoomState(await take(S_ROOM_STATE))
+  return { socket, state, take }
+}
+
+async function schedule() {
+  const response = await fetch(new URL(berghainPlaybackRoute, url))
+  expect(response.status).toBe(200)
+  return await response.json() as ClubPlayback
+}
+
+test('peers receive joins, changed outfits, motion, jump, seating, chat and departures', async () => {
+  const a = await joinRoom('Alpha')
+  const b = await joinRoom('Beta')
+  try {
+    expect(a.state.players).toHaveLength(0)
+    expect(b.state.players[0].id).toBe(a.state.selfId)
+    expect(decodeSpawn(await a.take(S_SPAWN)).id).toBe(b.state.selfId)
+    expect(decodeNickname(await b.take(S_NICKNAME)).nickname).toBe('Alpha')
+    expect(decodeNickname(await a.take(S_NICKNAME)).nickname).toBe('Beta')
+    b.socket.send(encodeClientChat(C_NICKNAME, 'Bee'))
+    expect(decodeNickname(await a.take(S_NICKNAME)).nickname).toBe('Bee')
+    const style = { ...streetLooks[7].style, skinColorIndex: 1 }
+    b.socket.send(encodeClientMotion({ ...motion, style, idleClipIndex: 19 }))
+    const danced = decodeServerMotion(await a.take(S_MOTION))
+    expect(danced.style?.skinColorIndex).toBe(1)
+    expect(danced.idleClipIndex).toBe(19)
+    b.socket.send(encodeClientMotion({ ...motion, moving: true, x: 123, jumpTime: .25 }))
+    const moved = decodeServerMotion(await a.take(S_MOTION))
+    expect(moved.x).toBe(123)
+    expect(moved.jumpTime).toBeCloseTo(.25, 1)
+    expect(moved.style).toBeUndefined()
+    b.socket.send(encodeClientMotion({ ...motion, seatedPose: 'chair' }))
+    expect(decodeServerMotion(await a.take(S_MOTION)).seatedPose).toBe('chair')
+    b.socket.send(encodeClientChat(C_CHAT, '  Hey 🪩  '))
+    for (const peer of [a, b]) {
+      expect(decodeChatMessage(await peer.take(S_CHAT))).toEqual({ id: b.state.selfId, nickname: 'Bee', text: 'Hey 🪩' })
+    }
+    b.socket.close()
+    expect(decodeLeave(await a.take(S_LEAVE))).toBe(b.state.selfId)
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})
+
+test('SQLite retains global chat and the shared Berghain track across restarts', async () => {
+  const first = await schedule()
+  expect(playlist.durations).toContainEqual(first.current)
+  expect(first.current.id).not.toBe(first.next.id)
+  expect(first.startedAt).toBeLessThanOrEqual(first.serverTime)
+  const peer = await joinRoom('DJ')
+  peer.socket.send(encodeClientChat(C_CHAT, 'Encore'))
+  await peer.take(S_CHAT)
+  peer.socket.close()
+  await stop()
+  await start()
+  const second = await schedule()
+  expect(second.startedAt).toBe(first.startedAt)
+  expect(second.upcoming).toEqual(first.upcoming)
+  expect(second.current).toEqual(first.current)
+  const guest = await joinRoom('Guest')
+  try {
+    let found = false
+    for (let i = 0; i < 2 && !found; i++) found = decodeChatMessage(await guest.take(S_CHAT_HISTORY)).text === 'Encore'
+    expect(found).toBeTrue()
+  } finally {
+    guest.socket.close()
+  }
+})
+
+test('a guest can move outside and nearby pushes reach current and arriving guests', async () => {
+  const a = await joinRoom('Walker'), b = await joinRoom('Observer')
+  try {
+    a.socket.send(encodeDoorPush(1, -.8)) // Too far from the entrance.
+    a.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(hall.door[0]), y: sceneToProtocol(.6) }))
+    a.socket.send(encodeDoorPush(0, -.52))
+    const expected = { index: 0, angle: -.52 }
+    expect(decodeDoorPush(await b.take(doorPacket))).toEqual(expected)
+    const c = await joinRoom('New')
+    try {
+      expect(decodeDoorPush(await c.take(doorPacket))).toEqual(expected)
+    } finally {
+      c.socket.close()
+    }
+    a.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(30), y: sceneToProtocol(42) }))
+    expect(decodeServerMotion(await b.take(S_MOTION)).y).toBe(sceneToProtocol(.6))
+    expect(decodeServerMotion(await b.take(S_MOTION)).y).toBe(sceneToProtocol(42))
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})
+
+test('rejects unknown origins, incompatible clients and movement beyond the world bounds', async () => {
+  expect((await fetch(new URL('/ws', url), { headers: { origin: 'null' } })).status).toBe(403)
+  expect((await fetch(new URL('/ws?protocol=0', url))).status).toBe(426)
+  const guest = await joinRoom('Guest')
+  const code = new Promise<number>(resolve => {
+    guest.socket.onclose = event => resolve(event.code)
+  })
+  guest.socket.send(encodeClientMotion({ ...motion, y: sceneToProtocol(worldLimit + 1) }))
+  expect(await code).toBe(1008)
+})
+
+test('avatar presets and chat limits agree with the wire format', () => {
+  for (const look of streetLooks) validatePlayerStyle(look.style)
+  const gear = normalizePlayerStyle({
+    ...streetLooks[0].style,
+    ageIndex: characterAgeIndex.parent,
+    accessoryIndex: accessories.Backpack | accessories.WalkingDog
+  })
+  expect(gear.ageIndex).toBe(characterAgeIndex.adult)
+  expect(gear.accessoryIndex).toBe(accessories.Backpack)
+  const legacy = { ...streetLooks[0].style, ageIndex: characterAgeIndex.teen }
+  expect(normalizePlayerStyle(legacy).ageIndex).toBe(characterAgeIndex.adult)
+  expect(() => encodeClientChat(C_NICKNAME, '<bad>')).toThrow()
+  expect(() => encodeClientChat(C_CHAT, 'x'.repeat(121))).toThrow()
+  expect(() => encodeClientChat(C_CHAT, 'a\nb')).toThrow()
+})
+
+test('all dance clips decode to complete joint frames', async () => {
+  for (let i = 1; i <= danceCount; i++) {
+    const bytes = await readBinaryResponse(new Response(Bun.file('public' + danceFormat.path(i))))
+    const frameBytes = danceFormat.frameSize * Int16Array.BYTES_PER_ELEMENT
+    expect(bytes.byteLength % frameBytes).toBe(0)
+    expect(bytes.byteLength).toBeGreaterThan(frameBytes)
+  }
+})
+
+test('the same crowd fits the room on each client and steps reach the stage', () => {
+  const crowd = createCrowd()
+  expect(crowd.length).toBe(144)
+  expect(crowd.map(p => p.position)).toEqual(createCrowd().map(p => p.position))
+  for (const actor of crowd) {
+    const [x, , z] = actor.position
+    expect(inside(x, z)).toBeTrue()
+    expect(actor.crowdDancer).toBeTrue()
+    expect(floorAt(x, z)).toBe(0)
+  }
+  expect(seats).toHaveLength(10)
+  let height = 0
+  for (let z = stageFront + 2; z >= stageFront - .4; z -= .1) {
+    const floor = floorAt(0, z, .19)
+    expect(floor - height).toBeLessThanOrEqual(.2)
+    height = floor
+  }
+  expect(height).toBe(stageTop)
+})
+
+test('the maximum zoom orbit stops at the stage backdrop and releases when turned away', () => {
+  expect(inside(0, screen.z - 1)).toBeFalse()
+  expect(inside(0, screen.z + 1)).toBeTrue()
+  for (const x of [-10, 0, 10]) {
+    const target: [number, number, number] = [x, 1.32, spawnZ]
+    for (const pitch of [0, .35, .63]) {
+      const dz = -Math.cos(pitch)
+      const reach = orbitDistance(target, 0, Math.sin(pitch), dz, 45)
+      const eyeZ = spawnZ + dz * reach
+      expect(eyeZ).toBeCloseTo(screen.z + .3, 5)
+    }
+    expect(orbitDistance(target, 0, 0, 1, 45)).toBe(45)
+    expect(orbitDistance(target, 0, 0, -1, 5)).toBe(5)
+  }
+})
+
+test('a speaker can hide the player without pulling the camera in', () => {
+  const x = hall.width * .42, z = -hall.depth * .19
+  const target: [number, number, number] = [x, 1.32, z - 2]
+  expect(floorAt(x, z)).toBeGreaterThan(target[1])
+  expect(orbitDistance(target, 0, 0, 1, 5)).toBe(5)
+  const insideSpeaker = orbitDistance(target, 0, 0, 1, 2)
+  expect(insideSpeaker).toBeLessThan(2)
+  expect(floorAt(x, target[2] + insideSpeaker, .1)).toBe(0)
+})
+
+test('dancers entering view replace the previous meshes even within the same dance sample', () => {
+  const [first, second] = createCrowd()
+  const batch = createDancerBatch()
+  const clip = new Int16Array(1)
+  batch.actors.push(first)
+  expect(batch.begin(1, clip)).toBeTrue()
+  expect(batch.begin(1, clip)).toBeFalse()
+  batch.actors[0] = second
+  expect(batch.begin(1, clip)).toBeTrue()
+  expect(batch.begin(1, new Int16Array(1))).toBeTrue()
+  expect(batch.begin(2, clip)).toBeTrue()
+  expect(batch.begin()).toBeTrue()
+  expect(batch.begin()).toBeTrue()
+})
+
+test('both staffed bars offer the same 24 drinks from nearby shelf hits', () => {
+  expect(staffForBars()).toHaveLength(2)
+  expect(barTiles).toHaveLength(48)
+  for (const [i, tile] of barTiles.entries()) {
+    const eye: [number, number, number] = [tile.x, tile.y, tileZ - 6]
+    expect(pickDrink(eye, [0, 0, 1], [tile.x, 0, -4])).toBe(drinks[i % 24])
+    expect(pickDrink(eye, [0, 0, 1], [tile.x, 0, -20])).toBeUndefined()
+  }
+})
+
+test('dancers yield sideways, block overlap and sync to current and arriving guests', async () => {
+  const dancers = createCrowd(), actor = dancers[0]
+  const [x, y, z] = actor.position
+  let index = -1
+  const contact = crowdContact(dancers, i => {
+    index = i
+  })
+  createPlayerMotion([x, y + 2, z + .59], contact).move(.016, 0, -5)
+  expect(index).toBe(-1)
+  const player: [number, number, number] = [x, y, z + .59]
+  createPlayerMotion(player, contact).move(.016, 0, -5)
+  expect(player[0] - x).toBeCloseTo(x - actor.position[0], 6)
+  expect(Math.hypot(player[0] - actor.position[0], player[2] - actor.position[2])).toBeGreaterThanOrEqual(.572)
+  expect(index).toBe(0)
+  expect(actor.position[0]).not.toBe(x)
+  const a = await joinRoom('Alice'), b = await joinRoom('Bee')
+  try {
+    a.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(x), y: sceneToProtocol(z + .59) }))
+    const packet = encodeNudge(index, actor.position[0], actor.position[2])
+    a.socket.send(packet)
+    const update = decodeNudge(await b.take(crowdPacket))
+    expect(update).toEqual(decodeNudge(new DataView(packet.buffer)))
+    const c = await joinRoom('New')
+    try {
+      expect(decodeNudge(await c.take(crowdPacket))).toEqual(update)
+    } finally {
+      c.socket.close()
+    }
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})

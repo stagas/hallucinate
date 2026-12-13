@@ -1,0 +1,53 @@
+import './style.css'
+import fragment from './glsl/loading.frag'
+import { backdropVertex, marquee } from './marquee.ts'
+import { createProgram } from './webgl.ts'
+
+const loading = document.querySelector<HTMLElement>('#loading')!
+const canvas = loading.querySelector('canvas')!
+
+function showMarquee() {
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false })
+  if (!gl) return
+  const program = createProgram(gl, backdropVertex, fragment)
+  const time = gl.getUniformLocation(program, 'time')
+  const aspect = gl.getUniformLocation(program, 'aspect')
+  gl.useProgram(program)
+  marquee(gl)
+  function draw(stamp: number) {
+    if (!gl) return
+    const scale = Math.min(devicePixelRatio, Math.sqrt(1366 * 768 / (innerWidth * innerHeight)))
+    const w = Math.max(1, Math.round(innerWidth * scale)), h = Math.max(1, Math.round(innerHeight * scale))
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w
+      canvas.height = h
+    }
+    gl.viewport(0, 0, w, h)
+    gl.uniform1f(aspect, w / h)
+    gl.uniform1f(time, stamp * .001)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    frame = requestAnimationFrame(draw)
+  }
+  let frame = 0
+  draw(performance.now())
+  return () => {
+    cancelAnimationFrame(frame)
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    canvas.remove()
+  }
+}
+
+async function boot() {
+  const stop = showMarquee()
+  try {
+    const { start } = await import('./main.ts')
+    await start()
+  } finally {
+    stop?.()
+  }
+}
+
+boot().catch(error => {
+  console.error(error)
+  loading.textContent = 'Could not enter Party. ' + (error instanceof Error ? error.message : String(error))
+})

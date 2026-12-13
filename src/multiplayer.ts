@@ -1,0 +1,258 @@
+import { createPlayer, spawnZ, updateDog } from './actors.ts'
+import { resolvePlayerStyle } from './character-style.ts'
+import {
+  C_CHAT,
+  C_NICKNAME,
+  type ChatMessage,
+  decodeChatMessage,
+  decodeNickname,
+  encodeClientChat,
+  S_CHAT,
+  S_CHAT_HISTORY,
+  S_NICKNAME
+} from './chat-protocol.ts'
+import { crowdHeight, crowdPacket, decodeNudge, encodeNudge } from './crowd-motion.ts'
+import { decodeDoorPush, doorPacket, encodeDoorPush } from './door-protocol.ts'
+import { mix, smoothAngle } from './math.ts'
+import {
+  angleToProtocol,
+  createClientMotionEncoder,
+  decodeLeave,
+  decodeRoomState,
+  decodeServerMotion,
+  decodeSpawn,
+  encodeHeartbeat,
+  type MotionPacket,
+  protocolToAngle,
+  protocolToScene,
+  protocolVersion,
+  S_LEAVE,
+  S_MOTION,
+  S_ROOM_STATE,
+  S_SPAWN,
+  sceneToProtocol,
+  type ServerMotionPacket
+} from './protocol.ts'
+import type { Player, Vec3 } from './types.ts'
+
+type Events = {
+  pushDoor: (index: number, angle: number) => void
+  status: (online: number) => void
+  message: (message: ChatMessage, history: boolean) => void
+  reset: () => void
+  leave: (id: number) => void
+}
+type Peer = Player & { goal: Vec3; heading: number; moving: boolean; jump?: number }
+const motionInterval = 1000 / 15
+
+export function connect(local: Player, nickname: string, crowd: Player[], restored: boolean, events: Events, signal: AbortSignal) {
+  const peers = new Map<number, Peer>(), names = new Map<number, string>()
+  const encode = createClientMotionEncoder()
+  let socket: WebSocket, self = 0, delay = 500, next = 0
+  let firstJoin = true
+  let previous: MotionPacket | undefined
+  let sentStyle = local.style
+  let lastSent = 0
+  const pending = new Set<number>()
+  const pushes = new Map<number, number>()
+  const initial = crowd.map(a => [...a.position])
+
+  function send(stamp: number) {
+    if (socket.readyState !== WebSocket.OPEN || stamp < next) return
+    next = stamp + motionInterval
+    for (const i of pending) {
+      const [x, , z] = crowd[i].position
+      socket.send(encodeNudge(i, x, z))
+    }
+    pending.clear()
+    for (const [index, angle] of pushes) socket.send(encodeDoorPush(index, angle))
+    pushes.clear()
+    const [x, y, z] = local.position
+    const packet: MotionPacket = {
+      x: sceneToProtocol(x),
+      y: sceneToProtocol(z),
+      height: sceneToProtocol(y),
+      angle: angleToProtocol(local.turn),
+      moving: local.mode === 'run' || local.mode === 'walk',
+      jumpTime: local.mode === 'jump' ? local.modeTime : undefined,
+      idleClipIndex: local.idleClipIndex,
+      jetpackFlight: 'ground',
+      seatedPose: local.seated ? 'chair' : undefined,
+      style: !previous || sentStyle !== local.style ? local.style : undefined
+    }
+    if (
+      previous && !packet.style && packet.x === previous.x && packet.y === previous.y && packet.height === previous.height
+      && packet.moving === previous.moving && packet.angle === previous.angle && packet.jumpTime === previous.jumpTime
+      && packet.idleClipIndex === previous.idleClipIndex && packet.seatedPose === previous.seatedPose
+    ) return
+    socket.send(encode(packet))
+    previous = packet
+    sentStyle = local.style
+    lastSent = stamp
+  }
+
+  function apply(packet: ServerMotionPacket) {
+    const { id, style } = packet
+    const x = protocolToScene(packet.x), y = protocolToScene(packet.height), z = protocolToScene(packet.y)
+    const heading = protocolToAngle(packet.angle)
+    let peer = peers.get(id)
+    if (!peer) {
+      if (!style) return
+      peer = { ...createPlayer(style, [x, y, z], id), goal: [x, y, z], heading, turn: heading, moving: false }
+      peers.set(id, peer)
+    } else if (style) {
+      peer.style = style
+      peer.resolvedStyle = resolvePlayerStyle(style)
+    }
+    peer.goal[0] = x
+    peer.goal[1] = y
+    peer.goal[2] = z
+    peer.heading = heading
+    peer.moving = packet.moving
+    peer.jump = packet.jumpTime
+    peer.seated = packet.seatedPose === 'chair'
+    peer.seatPose = peer.seated ? 'chair' : undefined
+    peer.idleClipIndex = packet.idleClipIndex
+  }
+
+  function open() {
+    if (signal.aborted) return
+    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws?protocol=${protocolVersion}`)
+    socket.binaryType = 'arraybuffer'
+    socket.onopen = () => {
+      socket.send(encodeClientChat(C_NICKNAME, nickname))
+      previous = undefined
+      next = 0
+      send(performance.now())
+    }
+    socket.onmessage = event => {
+      const view = new DataView(event.data)
+      const type = view.getUint8(0)
+      switch (type) {
+        case doorPacket: {
+          const { index, angle } = decodeDoorPush(view)
+          events.pushDoor(index, angle)
+          return
+        }
+        case crowdPacket: {
+          const { index, x, z } = decodeNudge(view)
+          const actor = crowd[index]
+          if (actor?.crowdDancer) {
+            actor.position[0] = x
+            actor.position[1] = crowdHeight(x, z)
+            actor.position[2] = z
+          }
+          return
+        }
+        case S_ROOM_STATE: {
+          pending.clear()
+          crowd.forEach((a, i) => {
+            if (a.crowdDancer) {
+              a.position[0] = initial[i][0]
+              a.position[1] = initial[i][1]
+              a.position[2] = initial[i][2]
+            }
+          })
+          const room = decodeRoomState(view)
+          events.reset()
+          self = room.selfId
+          delay = 500
+          for (const other of room.players) apply(other)
+          if (firstJoin && !restored && peers.size && !local.distance && !local.seated) {
+            // Pick an open spot among the other arrivals. The regular motion packet
+            // advertises the position to everyone already in the room.
+            for (let i = 0; i < 15; i++) {
+              const x = ((i % 3) - 1) * 1.65, z = spawnZ + [0, -1.65, 1.65, -3.3, 3.3][Math.floor(i / 3)]
+              if (room.players.every(p => Math.abs(protocolToScene(p.x) - x) >= 1.35 || Math.abs(protocolToScene(p.y) - z) >= 2.8)) {
+                local.position[0] = x
+                local.position[2] = z
+                break
+              }
+            }
+          }
+          firstJoin = false
+          break
+        }
+        case S_SPAWN:
+          apply(decodeSpawn(view))
+          break
+        case S_MOTION:
+          return apply(decodeServerMotion(view))
+        case S_NICKNAME: {
+          const { id, nickname } = decodeNickname(view)
+          names.set(id, nickname)
+          return
+        }
+        case S_LEAVE: {
+          const id = decodeLeave(view)
+          peers.delete(id)
+          names.delete(id)
+          events.leave(id)
+          break
+        }
+        case S_CHAT:
+        case S_CHAT_HISTORY:
+          return events.message(decodeChatMessage(view), type === S_CHAT_HISTORY)
+      }
+      events.status(peers.size + 1)
+    }
+    socket.onclose = () => {
+      if (signal.aborted) return
+      pushes.clear()
+      self = 0
+      peers.clear()
+      names.clear()
+      events.status(0)
+      window.setTimeout(open, delay)
+      delay = Math.min(8000, delay * 2)
+    }
+  }
+  open()
+  const heartbeat = window.setInterval(() => {
+    if (socket.readyState === WebSocket.OPEN && performance.now() - lastSent > 8000) socket.send(encodeHeartbeat())
+  }, 10000)
+  signal.addEventListener('abort', () => {
+    clearInterval(heartbeat)
+    socket.close()
+  })
+  return {
+    peers,
+    names,
+    pushDoor(index: number, angle: number) {
+      if (self) pushes.set(index, angle)
+    },
+    nudge(index: number) {
+      pending.add(index)
+    },
+    get self() {
+      return self
+    },
+    rename(value: string) {
+      if (value === nickname) return
+      nickname = value
+      if (socket.readyState === WebSocket.OPEN) socket.send(encodeClientChat(C_NICKNAME, nickname))
+    },
+    chat(text: string) {
+      if (!self || socket.readyState !== WebSocket.OPEN) return false
+      socket.send(encodeClientChat(C_CHAT, text))
+      return true
+    },
+    update(stamp: number, dt: number) {
+      send(stamp)
+      const blend = 1 - Math.exp(-19 * dt)
+      for (const actor of peers.values()) {
+        const { position: p, goal, moving } = actor
+        const dx = (goal[0] - p[0]) * blend, dz = (goal[2] - p[2]) * blend
+        p[0] += dx
+        p[1] = mix(p[1], goal[1], blend)
+        p[2] += dz
+        actor.distance = (actor.distance ?? 0) + Math.hypot(dx, dz)
+        actor.turn = smoothAngle(actor.turn, actor.heading, 23, dt)
+        actor.motionBlend = mix(actor.motionBlend, Number(moving), blend)
+        actor.mode = actor.jump !== undefined ? 'jump' : moving ? 'run' : 'stand'
+        actor.modeTime = actor.jump
+        updateDog(actor)
+      }
+    }
+  }
+}
