@@ -148,6 +148,7 @@ export type Player = {
   modeTime?: number
   jumpPositionIncludesLift?: true
   ledge?: { rise: number; distance: number }
+  handWashTime?: number
   seated?: boolean
   seatPose?: SeatPose
   driving?: true

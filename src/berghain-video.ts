@@ -1,5 +1,5 @@
 import { setProjectedVideoInput } from './camera-input.ts'
-import { berghainPlaybackRoute, type ClubPlayback, type StagePlayback } from './club-playback.ts'
+import { berghainPlaybackRoute, type PlaybackSchedule, type StagePlayback } from './club-playback.ts'
 import { createHudMusicButton } from './dom-elements.ts'
 import type { Point, Vec3 } from './types.ts'
 import { indoors } from './venue.ts'
@@ -147,11 +147,11 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
   const button = createHudMusicButton()
   button.id = `${venue.id}-music-toggle`
   let muted = false, openAir = false, suspended = false
-  let schedule: ClubPlayback | undefined, offset = 0
+  let schedule: PlaybackSchedule | undefined, offset = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let request: AbortController | undefined
 
-  function trackAt(now: number, stage?: StagePlayback) {
+  function trackAt(now: number, stage?: StagePlayback | null) {
     if (!stage) return
     const end = stage.startedAt + stage.current.duration * 1000
     const track = now < end ? stage.current : stage.next
@@ -160,7 +160,19 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     if (seconds < track.duration) return { track, at, seconds: Math.max(0, seconds) }
   }
 
+  function applySchedule(data: PlaybackSchedule) {
+    schedule = data
+    club.schedule(data ?? undefined)
+    yard.schedule(data?.openAir)
+    const untilEnd = (stage: StagePlayback) => stage.startedAt + stage.current.duration * 1000
+    const remaining = data ? Math.min(untilEnd(data), untilEnd(data.openAir)) - performance.now() - offset : 15_000
+    clearTimeout(timer)
+    timer = setTimeout(refresh, Math.min(15_000, Math.max(1000, remaining + 250)))
+  }
+
   function refresh() {
+    clearTimeout(timer)
+    request?.abort()
     const route = venue.route
     const controller = request = new AbortController()
     const sent = performance.now()
@@ -168,17 +180,13 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       async response => {
         const received = performance.now()
         if (!response.ok) throw new Error(`${venue.name} queue: ${response.status}`)
-        const data: ClubPlayback = await response.json()
+        const data: PlaybackSchedule = await response.json()
         if (controller.signal.aborted) return
+        if (!data) return applySchedule(null)
         // Queue preparation can take seconds, so exclude it from the round-trip estimate.
         const transit = Math.max(0, received - sent - (data.serverTime - (data.receivedAt ?? data.serverTime)))
         offset = data.serverTime + transit / 2 - received
-        schedule = data
-        club.schedule(data)
-        yard.schedule(data.openAir)
-        const untilEnd = (stage: StagePlayback) => stage.startedAt + stage.current.duration * 1000
-        const remaining = Math.min(untilEnd(data), untilEnd(data.openAir)) - performance.now() - offset
-        timer = setTimeout(refresh, Math.min(15_000, Math.max(1000, remaining + 250)))
+        applySchedule(data)
       }
     ).catch(error => {
       if (controller.signal.aborted) return
@@ -464,8 +472,8 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     }
 
     return {
-      schedule(data: StagePlayback) {
-        if (schedule && schedule.startedAt !== data.startedAt) {
+      schedule(data?: StagePlayback) {
+        if (schedule && (schedule.startedAt !== data?.startedAt || schedule.current.id !== data.current.id)) {
           rejectedEmbeds.clear()
           unavailable = false
           failed = ''
@@ -531,9 +539,20 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
   let current = club
   refresh()
   return {
+    refresh,
+    receive(data: PlaybackSchedule) {
+      // An in-flight poll may predate the skip. Keep the measured clock offset.
+      request?.abort()
+      if (!schedule && data) offset = data.serverTime - performance.now()
+      applySchedule(data)
+    },
+    currentVideo() {
+      return trackAt(performance.now() + offset, openAir ? schedule?.openAir : schedule)?.track.id
+    },
     danceTime(stamp: number, outdoor = false) {
       return trackAt(stamp + offset, outdoor ? schedule?.openAir : schedule)?.seconds ?? stamp * .001
     },
+    muted: () => muted,
     setPaused(value: boolean) {
       suspended = value
       if (value) {

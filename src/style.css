@@ -43,19 +43,35 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 #fps { font: 12px monospace; margin-left: 10px }
 #audio { margin-left: auto }
 #hud > header svg, #bar svg { fill: none; width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round }
-.tool, .surface, #settings { background: #0c0b15e6; border: var(--edge); border-radius: 13px; box-shadow: 0 4px 16px #0003 }
+.tool, .surface, #settings, #admin { background: #0c0b15e6; border: var(--edge); border-radius: 13px; box-shadow: 0 4px 16px #0003 }
 .tool { width: 43px; height: 43px; display: grid; place-items: center; font-size: 24px; border-radius: 50% }
 #pause::backdrop { background: #05040e99 }
-#bar { --bar-height: 52px; bottom: var(--foot); height: var(--bar-height); font-weight: 650; font-size: 14px; letter-spacing: -.015em }
-#media-controls { display: flex; align-items: center; height: var(--bar-height); position: absolute; bottom: 0; right: 0; padding: 4px; background: #0d0a15ec }
+#bar { --bar-height: 52px; --compact-width: 128px; bottom: var(--foot); height: var(--bar-height); font-weight: 650; font-size: 14px; letter-spacing: -.015em }
+#actions { display: flex; align-items: center; gap: 9px; margin-left: auto; max-width: calc(100% - var(--compact-width) - 9px) }
+#media-controls { display: flex; align-items: center; height: var(--bar-height); flex: none; padding: 4px; background: #0d0a15ec }
 #media-controls button { display: flex; align-items: center; height: 100%; gap: 7px; justify-content: center; border-radius: 9px; width: 37px }
 #media-controls #dance { width: 56px; color: #101109; background: var(--acid); font-weight: 750 }
 #media-controls #dance[aria-pressed=false] { background: #353240; color: white }
-#prompt { position: absolute; bottom: 21%; left: 50%; transform: translateX(-50%); background: #0a0913d9; padding: 9px 16px; border-radius: 10px; font-size: 14px; font-weight: bold }
+#prompt {
+  display: flex; align-items: center; gap: 11px; height: var(--bar-height); padding: 0 17px 0 10px;
+  background: #0d0a15ec; font-weight: 650; line-height: 1.15; text-align: left; touch-action: manipulation;
+}
+#prompt kbd {
+  display: grid; place-items: center; flex: none; width: 30px; height: 28px; margin-bottom: 3px;
+  color: var(--acid); background: linear-gradient(#383744, #252432); border: 1px solid #ffffff50; border-radius: 7px;
+  box-shadow: 0 3px 0 #555361, 0 4px 2px #000b; font: 750 16px/1 system-ui;
+}
+#prompt kbd.touch { border-radius: 50%; font-size: 21px; height: 30px }
+#prompt:active kbd { transform: translateY(2px); box-shadow: 0 1px 0 #555361 }
+#hud #prompt:disabled { pointer-events: none; color: #dddbe5; padding-inline: 15px }
+#prompt:disabled::before { content: ''; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--acid) }
+@media (prefers-reduced-motion:no-preference) {
+  #prompt { animation: prompt-in .16s ease-out }
+  @keyframes prompt-in { from { opacity: 0; transform: translateX(7px) } }
+}
 
 /* The portrait and composer share a fixed baseline as the history opens above. */
 #chat {
-  --compact-width: 128px;
   --expanded-width: 358px;
   --portrait-size: 36px;
   position: absolute; bottom: 0; left: 0; z-index: 4;
@@ -92,8 +108,20 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 @media (hover:hover) {
   #chat button:hover { background: #ffffff10 }
 }
-#settings { margin: auto; width: min(370px,94dvw); max-height: 90dvh; padding: 22px; background: #12111b; color: white }
-#settings::backdrop { background: #03030ac9 }
+#settings, #admin { margin: auto; width: min(370px,94dvw); max-height: 90dvh; padding: 22px; background: #12111b; color: white }
+#settings::backdrop, #admin::backdrop { background: #03030ac9 }
+.admin-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px }
+#admin-title { font-size: 22px; font-weight: 750; letter-spacing: -.03em }
+#admin-login label, #admin-stage { color: #cbc9d8; font-size: 14px; font-weight: 600 }
+#admin-password { width: 100%; margin-top: 8px; padding: 11px 13px; background: #090912; border: var(--edge); border-radius: 9px; font-size: 16px }
+#admin-password:focus { outline: 2px solid var(--acid); outline-offset: 1px }
+#admin-stage::before { content: ''; display: inline-block; vertical-align: 1px; margin-right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--acid) }
+.admin-action { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; min-height: 46px; margin-top: 18px; border-radius: 9px; background: var(--acid); color: #101109; font-weight: 750 }
+.admin-action svg { width: 20px; fill: currentColor }
+.admin-action:hover { background: #e2ff87 }
+.admin-action:disabled { opacity: .6; cursor: wait }
+#admin-status:not(:empty) { margin-top: 14px; font-size: 14px; color: #cbc9d8 }
+#admin-status.error { color: #ff998b }
 #settings form { float: right }
 #settings h2 { font-size: 22px; font-weight: bold; margin-bottom: 18px }
 #settings dl { display: grid; grid-template-columns: auto auto; gap: 9px; font-size: 14px; padding: 10px 0 18px }
@@ -114,35 +142,27 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
 }
 @media (pointer:coarse),(max-width:760px) {
   :root { --margin: 12px }
-  #bar kbd,#fullscreen { display: none }
+  #chat-toggle kbd,#fullscreen { display: none }
   #hud > header { gap: 6px }
   .brand { font-size: 1.72rem }
   .location { padding-left: 10px; margin-left: 9px }
   #online { font-size: 11px }
   .tool { width: 38px; height: 38px }
   #hud > header svg, #bar svg { width: 19px; height: 19px }
-  #bar { --bar-height: 44px }
-  #chat { --compact-width: 90px; --portrait-size: 32px }
-  #media-controls { left: 50%; right: auto; transform: translateX(-50%) }
-  #media-controls #dance { width: 98px }
+  #bar { --bar-height: 44px; --compact-width: 90px }
+  #chat { --portrait-size: 32px }
+  #actions { gap: 6px }
+  #prompt, #hud #prompt:disabled { padding-inline: 9px; gap: 7px; font-size: 13px }
+  #prompt kbd, #prompt kbd.touch { width: 25px; height: 25px }
+  #media-controls #dance { width: clamp(54px, 100vw - 395px, 98px) }
   #player-controls:has(> #mobile-joystick:not([hidden])),#destination-controls:has(> #mobile-actions:not([hidden])) { bottom: calc(var(--foot) + 52px) }
   #hud:has(#chat-window:not([hidden])) :is(#player-controls,#destination-controls) { visibility: hidden }
 
-  #prompt { bottom: 34% }
   #fps { position: absolute; top: 49px; margin: 0 }
-}
-@media (orientation:landscape) {
-  #prompt[data-lap] { top: 8%; bottom: auto }
-}
-@media (orientation:portrait) {
-  #prompt[data-riding] { bottom: 21% }
-  #prompt[data-seated] { top: max(14%, 72px); bottom: auto }
 }
 @media (pointer:coarse) and (min-width:560px) and (max-height:510px) {
   #player-controls:has(> #mobile-joystick:not([hidden])) { left: 6px }
   #destination-controls:has(> #mobile-actions:not([hidden])) { right: 12px }
-  #bar { left: 50%; right: auto; width: 300px; transform: translateX(-50%) }
-  #prompt { bottom: 24% }
 }
 #audio button:not([data-silent]) .silent,#audio [data-silent] .sound { display: none }
 #audio [data-silent] { color: var(--acid) }
@@ -151,14 +171,17 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
   #chat { --expanded-width: 100% }
 }
 @media (max-width: 760px), (pointer:coarse) and (max-width:980px), (pointer:coarse) and (max-height:510px) {
-  #chat:has(#chat-window:not([hidden])) + #media-controls { visibility: hidden }
+  #chat:has(#chat-window:not([hidden])) + #actions { visibility: hidden }
 }
-@media (max-width: 440px), (pointer:coarse) and (max-height:510px) {
-  #bar #media-controls { left: auto; right: 0; transform: none }
+@media (max-width: 380px) {
+  #media-controls button { width: 32px }
+  #media-controls #dance { width: 46px }
+  #prompt, #hud #prompt:disabled { padding-inline: 6px; gap: 5px; font-size: 12px }
 }
 @media (max-width: 355px) {
   #media-controls button { width: 30px }
   #media-controls #dance { width: 42px }
+  #prompt kbd, #prompt kbd.touch { width: 21px; height: 21px }
   .brand { font-size: 1.48rem }
 }
 #audio [data-retry]::after, #audio [data-native]::after {

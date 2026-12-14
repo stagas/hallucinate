@@ -1,9 +1,11 @@
+import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import playlist from '../server/berghain-playlist.json'
 import { createCrowd, indoorDancerCount, partyDancers, spawnZ } from '../src/actors.ts'
+import { adminReply, decodePlayback, encodeAdminLogin, encodeNextVideo, S_ADMIN, S_PLAYBACK } from '../src/admin-protocol.ts'
 import { barCenters, barTiles, drinks, pickDrink, tileZ } from '../src/bars.ts'
 import { hall } from '../src/berghain.ts'
 import { readBinaryResponse } from '../src/binary-response.ts'
@@ -28,17 +30,19 @@ import {
   S_MOTION,
   S_ROOM_STATE,
   S_SPAWN,
-  sceneToProtocol
+  sceneToProtocol,
+  waterPacket
 } from '../src/protocol.ts'
 import { anchors, swing } from '../src/tree-swing.ts'
 import { floorAt, inside, orbitDistance, screen, seats, stageFront, stageTop, worldLimit } from '../src/venue.ts'
+import { stalls, taps } from '../src/washroom.ts'
 
 const storage = mkdtempSync(join(tmpdir(), 'party-test-'))
 let server: Bun.Subprocess, url: URL
 
-async function start() {
+async function start(password = '') {
   const child = Bun.spawn([process.execPath, '--no-env-file', 'server.ts'], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PARTY_STORAGE: storage },
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PARTY_STORAGE: storage, ADMIN_PASSWORD: password },
     stdout: 'pipe',
     stderr: 'inherit'
   })
@@ -50,7 +54,7 @@ async function stop() {
   server.kill()
   await server.exited
 }
-beforeAll(start)
+beforeAll(() => start())
 afterAll(async () => {
   await stop()
   rmSync(storage, { recursive: true, force: true })
@@ -156,6 +160,120 @@ test('SQLite retains chat and both independently shuffled sets across restarts',
     expect(found).toBeTrue()
   } finally {
     guest.socket.close()
+  }
+})
+
+test('admin skips are authorized per socket, broadcast immediately and blacklisted across stages and restarts', async () => {
+  const password = 'Test party 🔑'
+  const first = await schedule()
+  const next = encodeNextVideo(first.current.id)
+  await stop()
+  const path = join(storage, 'berghain-playback/state.sqlite')
+  const db = new Database(path)
+  // Make the hall's current video the prefetched next set on the other stage.
+  db.query("UPDATE playback SET state = json_set(state, '$.openAir.next', json(?))").run(JSON.stringify(first.current))
+  db.close()
+  await start(password)
+  const a = await joinRoom('Host'), b = await joinRoom('Guest')
+  const reply = async (client: typeof a) => (await client.take(S_ADMIN)).getUint8(1)
+  try {
+    expect(await reply(a)).toBe(adminReply.locked)
+    expect(await reply(b)).toBe(adminReply.locked)
+    a.socket.send(encodeAdminLogin('wrong'))
+    expect(await reply(a)).toBe(adminReply.denied)
+    a.socket.send(next)
+    expect(await reply(a)).toBe(adminReply.locked)
+    a.socket.send(encodeAdminLogin(password))
+    expect(await reply(a)).toBe(adminReply.ready)
+    b.socket.send(next)
+    expect(await reply(b)).toBe(adminReply.locked)
+    expect((await schedule()).current).toEqual(first.current)
+    a.socket.send(encodeNextVideo(first.next.id))
+    expect(await reply(a)).toBe(adminReply.changed)
+    expect(decodePlayback(await a.take(S_PLAYBACK))?.current).toEqual(first.current)
+
+    a.socket.send(next)
+    expect(await reply(a)).toBe(adminReply.advanced)
+    const hall = decodePlayback(await a.take(S_PLAYBACK))!
+    expect(decodePlayback(await b.take(S_PLAYBACK))).toEqual(hall)
+    expect(hall.current).toEqual(first.next)
+    expect(hall.next.id).toBe(first.upcoming[1])
+    expect(hall.startedAt + 60_000).toBeGreaterThanOrEqual(first.serverTime)
+    expect(hall.startedAt + 60_000).toBeLessThanOrEqual(hall.serverTime)
+    expect(hall.openAir.current).toEqual(first.openAir.current)
+    expect(hall.openAir.startedAt).toBe(first.openAir.startedAt)
+    expect(hall.openAir.upcoming).not.toContain(first.current.id)
+
+    a.socket.send(encodeClientMotion({ ...motion, y: sceneToProtocol(25) }))
+    a.socket.send(encodeNextVideo(hall.openAir.current.id))
+    expect(await reply(a)).toBe(adminReply.advanced)
+    const yard = decodePlayback(await b.take(S_PLAYBACK))!
+    expect(yard.openAir.current).toEqual(hall.openAir.next)
+    expect(yard.openAir.startedAt + 60_000).toBeGreaterThanOrEqual(hall.serverTime)
+    expect(yard.openAir.startedAt + 60_000).toBeLessThanOrEqual(yard.serverTime)
+    expect(yard.current).toEqual(hall.current)
+    expect(yard.startedAt).toBe(hall.startedAt)
+    expect(yard.upcoming).not.toContain(first.openAir.current.id)
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+  const saved = await schedule()
+  await stop()
+  const persisted = new Database(path)
+  const blocked = persisted.query('SELECT video_id FROM video_blacklist ORDER BY video_id').values().flat()
+  expect(blocked).toEqual([first.current.id, first.openAir.current.id].sort())
+  const row = persisted.query<{ state: string }, []>('SELECT state FROM playback').get()!
+  const queues = JSON.parse(row.state)
+  for (const q of [queues, queues.openAir]) {
+    expect(blocked).not.toContain(q.next.id)
+    expect(q.remaining.some((id: string) => blocked.includes(id))).toBeFalse()
+  }
+  persisted.close()
+  await start()
+  const guest = await joinRoom('New guest')
+  try {
+    expect(await reply(guest)).toBe(adminReply.ready)
+    const restored = await schedule()
+    expect(restored.current).toEqual(saved.current)
+    expect(restored.startedAt).toBe(saved.startedAt)
+    expect(restored.openAir).toEqual(saved.openAir)
+    guest.socket.send(encodeNextVideo(saved.current.id))
+    expect(await reply(guest)).toBe(adminReply.advanced)
+    expect(decodePlayback(await guest.take(S_PLAYBACK))?.current).toEqual(saved.next)
+  } finally {
+    guest.socket.close()
+  }
+})
+
+test('fresh shuffles read the blacklist and stop when no eligible videos remain', async () => {
+  await stop()
+  const db = new Database(join(storage, 'berghain-playback/state.sqlite'))
+  const last = playlist.durations[0]
+  db.transaction(() => {
+    db.exec('DELETE FROM playback; DELETE FROM video_blacklist')
+    const block = db.query('INSERT INTO video_blacklist VALUES (?, ?)')
+    for (const { id } of playlist.durations.slice(1)) block.run(id, Date.now())
+  })()
+  await start()
+  try {
+    const final = await schedule()
+    for (const stage of [final, final.openAir]) {
+      expect(stage.current).toEqual(last)
+      expect(stage.upcoming).toEqual([last.id])
+      expect(stage.alternatives).toEqual([last])
+    }
+    const guest = await joinRoom('Host')
+    try {
+      guest.socket.send(encodeNextVideo(last.id))
+      expect(decodePlayback(await guest.take(S_PLAYBACK))).toBeNull()
+      expect(await schedule()).toBeNull()
+    } finally {
+      guest.socket.close()
+    }
+  } finally {
+    db.exec('DELETE FROM video_blacklist; DELETE FROM playback')
+    db.close()
   }
 })
 
@@ -388,6 +506,48 @@ test('the first guest to sit on the Buddha keeps the lap until they leave', asyn
     expect(decodeServerMotion(await loser.take(S_MOTION)).seatedPose).toBeUndefined()
     loser.socket.send(sit)
     expect(decodeServerMotion(await winner.take(S_MOTION)).seatedPose).toBe('bench')
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})
+
+test('cubicle doors, exclusive seating and water starts reach other guests', async () => {
+  const a = await joinRoom('Alpha'), b = await joinRoom('Beta')
+  const stall = stalls[1], tap = taps[2]
+  const [x, height, z] = stall.seat
+  const sit = encodeClientMotion({
+    ...motion,
+    idleClipIndex: 0,
+    seatedPose: 'chair',
+    x: sceneToProtocol(x),
+    height: sceneToProtocol(height),
+    y: sceneToProtocol(z)
+  })
+  try {
+    a.socket.send(new Uint8Array([waterPacket, 0])) // Too far from this fixture.
+    a.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(x), y: sceneToProtocol(stall.room.door[1]) }))
+    a.socket.send(encodeDoorPush(stall.index + 2, .92))
+    await b.take(S_MOTION)
+    let door
+    do door = decodeDoorPush(await b.take(doorPacket))
+    while (door.index < 2) // The club entrance may still be closing from an earlier guest.
+    expect(door).toEqual({ index: stall.index + 2, angle: .92 })
+    a.socket.send(sit)
+    expect(decodeServerMotion(await b.take(S_MOTION)).seatedPose).toBe('chair')
+    b.socket.send(sit)
+    const denied = decodeServerMotion(await a.take(S_MOTION))
+    expect(denied.seatedPose).toBeUndefined()
+    expect(denied.y).toBe(sceneToProtocol(stall.beside.z))
+    a.socket.send(new Uint8Array([waterPacket, stall.index]))
+    const flush = await b.take(waterPacket)
+    expect([flush.getUint8(1), flush.getUint16(2)]).toEqual([stall.index, a.state.selfId])
+    a.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(tap.beside.x), y: sceneToProtocol(tap.beside.z) }))
+    expect(decodeServerMotion(await b.take(S_MOTION)).seatedPose).toBeUndefined()
+    a.socket.send(new Uint8Array([waterPacket, tap.index]))
+    expect((await b.take(waterPacket)).getUint8(1)).toBe(tap.index)
+    b.socket.send(sit)
+    expect(decodeServerMotion(await a.take(S_MOTION)).seatedPose).toBe('chair')
   } finally {
     a.socket.close()
     b.socket.close()

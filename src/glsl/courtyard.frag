@@ -13,6 +13,7 @@ uniform vec2 rotation;
 uniform vec3 eye;
 uniform bool steady;
 uniform float time;
+uniform float elapsed;
 out vec4 pixel;
 #include "./firelight.glsl"
 
@@ -60,7 +61,14 @@ vec4 flameVolume(vec3 point) {
   return vec4(emission,tint.x*density*(.28+.5*heat));
 }
 
+#include "./washroom.glsl"
+
 void main(){
+  if(kind==23||kind==24){
+    float ripple=kind==23 ? sin(uv.y*35.+elapsed*24.+cos(uv.x)) : sin(uv.y*15.+3.*uv.x-elapsed*10.);
+    pixel=vec4(mix(vec3(.28,.55,.64),vec3(.84,.98,1.),smoothstep(.22,1.,ripple)),1.);
+    return;
+  }
   if(kind==17){
     pixel=flameVolume(p);
     return;
@@ -87,6 +95,10 @@ void main(){
   vec3 view=eye-origin;
   view.xz=mat2(rotation.x,rotation.y,-rotation.y,rotation.x)*view.xz;
   vec3 v=normalize(view-p);
+  if(kind>=19){
+    pixel=vec4(washroomSurface(n,v),1.);
+    return;
+  }
   vec3 q=abs(n);
   float gloss=max(0.,dot(reflect(-v,n),normalize(vec3(.18,.79,-.56))));
   if(kind>=13){
@@ -119,7 +131,7 @@ void main(){
     return;
   }
   vec3 c=tint;
-  if(kind==1||kind==2){
+  if(kind==1||kind==2||kind==10){
     vec2 r=q.y>.6?p.xz:(q.x>.65?p.zy:p.xy);
     if(kind==2){
       vec2 t=r*vec2(.51,4.6);
@@ -131,6 +143,11 @@ void main(){
     }
     c*=grainAt(r);
     c+=vec3(.36,.14,.035)*pow(gloss,21.);
+    if(kind==10){
+      // Candlelight stays on the tabletop as the camera orbits.
+      vec2 d=p.xz*vec2(1.,1.38);
+      c+=vec3(.32,.132,.034)*max(n.y,0.)/(1.+12.*dot(d,d));
+    }
   }else if(kind==8){
     pixel=vec4(carpet(),1.);
     return;

@@ -4,6 +4,8 @@ Party is a multiplayer WebGL2 club based on Outlaw Berlin. The main hall has 144
 
 The timber pavilion across from the doors has a dance floor, a staffed counter with six stools and two sofa lounges. Eleven more seating groups surround the courtyard. Approach a cushion from the front and press E or tap × to sit or stand. The couches use the CityVibe bench poses. Click or tap a drink on the shelves to post it in chat.
 
+Follow the path to the neon WC at **−46.5, −8.4**. Walk through a cubicle door and press E or tap × to use the toilet. Repeat to stand and flush. At the sinks, use the same control to wash your hands. The door indicators turn red when someone is inside.
+
 ## Move the outdoor stage
 
 Edit `openAirPlacement` at the top of [src/open-air.ts](src/open-air.ts). The default screen center is at `x: 0, z: 54`, parallel to the club facade and facing the entrance. Positive Z points out of the entrance. The audience faces the screen, and `yawDegrees` points from the screen toward the audience. A heading of 0 points along +Z and 90 points along +X. The default of 180 faces the stage toward the club.
@@ -46,6 +48,14 @@ The settings button offers reduced flashing and a frame counter. Both stages use
 Both stages use the HÖR Berlin playlist. Each stage has its own shuffle, saved start time and queue in SQLite. The server sends both music schedules together. Each client times its dance animations, lights and club windows to playback. Crossing the threshold switches the YouTube player to the corresponding set at full volume, with no fade or distance attenuation. Muting with the speaker button applies to both stages. Tap the speaker or the YouTube play control if autoplay is blocked. An unavailable embed can cause that client to try another queued set. If playback fails the stage continues with an animated sign and the speaker offers retry. YouTube access, embed permissions and browser media rules still apply. Party does not host recordings.
 
 Movement uses Berlin's versioned binary WebSocket packets, a join snapshot, changed state at up to 15 Hz, interpolation, heartbeat and automatic reconnection. Chat appears over the sender for four seconds. The production reverse proxy needs to forward the original Host and WebSocket upgrade.
+
+## Admin mode
+
+Press the backtick key (<kbd>&#96;</kbd>) during play to open **Admin mode**. Enter the password if prompted. Escape closes the panel. Access lasts until you disconnect or reload.
+
+**Next video** starts the next queued set at 1:00 for everyone at your current stage and permanently blacklists the skipped video on both stages. The other stage keeps playing its current set. The server stores skipped IDs in the `video_blacklist` table in `$PARTY_STORAGE/berghain-playback/state.sqlite`. It filters both saved queues, new shuffles and fallback videos. If the list covers the whole playlist, the stages show their animated signs.
+
+Set `ADMIN_PASSWORD` in the project root `.env` and restart Bun to require a password. **If the variable is missing or empty, anyone can skip and blacklist videos.** For the systemd deployment, set it in `/srv/party/.env` on the host and restart `party.service`. Keep that file private and outside the release archive.
 
 ## Checks and performance
 

@@ -1,6 +1,6 @@
 import { doorX, hall } from './berghain.ts'
 import { createDoorwayCamera } from './camera-doorway.ts'
-import { cameraBetween, cameraRadius } from './camera-flight.ts'
+import { cameraBetween, cameraRadius, type CameraSweep } from './camera-flight.ts'
 import { roofHeight, wallDepth } from './club-facade.ts'
 import { kiosk, yardSolids } from './courtyard.ts'
 import { stageBoxes, stageLocal } from './open-air.ts'
@@ -8,6 +8,7 @@ import type { createSwingDoorPhysics } from './swing-doors.ts'
 import { doorwayZ, leafThickness, leafWidth } from './swing-doors.ts'
 import type { Player, Vec3 } from './types.ts'
 import { indoors, orbitDistance } from './venue.ts'
+import { inWashroom, washroom, washroomWalls } from './washroom.ts'
 import { roundProps, sweepProp } from './yard-obstacles.ts'
 
 const half = hall.width / 2, jamb = hall.doorWidth / 2
@@ -46,6 +47,9 @@ function roofSweep(from: Vec3, to: Vec3, radius: number) {
 // respects the walls, even when the target is just outside the building.
 export function sweepBuilding(from: Vec3, to: Vec3, radius: number) {
   let club = Math.min(sweepWalls(walls, from, to, radius), roofSweep(from, to, radius))
+  if (Math.min(from[0], to[0]) < washroom.x + washroom.half + 1 && Math.max(from[0], to[0]) > washroom.x - washroom.half - 1) {
+    club = Math.min(club, sweepWalls(washroomWalls, from, to, Math.min(radius, cameraRadius)))
+  }
   for (const prop of roundProps) club = Math.min(club, sweepProp(prop, from, to, radius))
   const [u, v] = stageLocal(from[0], from[2]), [a, b] = stageLocal(to[0], to[2])
   if (Math.min(u, a) > 17 + radius || Math.max(u, a) < -17 - radius || Math.min(v, b) > 7 + radius || Math.max(v, b) < -2 - radius) return club
@@ -76,7 +80,7 @@ function sweepWalls(boxes: [Vec3, Vec3][], from: Vec3, to: Vec3, radius: number)
   return clear
 }
 
-export function createEntranceCamera(hinges: ReturnType<typeof createSwingDoorPhysics>, position: Vec3, eye: Vec3) {
+export function createEntranceCamera(hinges: ReturnType<typeof createSwingDoorPhysics>, position: Vec3, eye: Vec3, stallSweep?: CameraSweep) {
   const door = createDoorwayCamera(sweepBuilding)
   const width = leafWidth(hall.doorWidth, 2)
   const swing = {
@@ -99,7 +103,8 @@ export function createEntranceCamera(hinges: ReturnType<typeof createSwingDoorPh
       const reach = inside ? orbitDistance(center, vx, vy, vz, zoom) : vy < 0 ? Math.min(zoom, (.18 - y) / vy) : zoom
       let wanted: Vec3 = [x + vx * reach, y + vy * reach, z + vz * reach]
       if (!inside) {
-        const clear = sweepBuilding(center, wanted, .23)
+        let clear = sweepBuilding(center, wanted, .23)
+        if (stallSweep && inWashroom(x, z, 2)) clear = Math.min(clear, stallSweep(center, wanted, cameraRadius))
         if (clear < 1) wanted = cameraBetween(center, wanted, clear)
       }
       const through = door.move(eye, center, wanted, dt, p => p, push)

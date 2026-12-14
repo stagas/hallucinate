@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test'
-import { partyDancers } from '../src/actors.ts'
+import { createPlayer, partyDancers } from '../src/actors.ts'
 import { drinks, pickDrink } from '../src/bars.ts'
-import { characterSoleHeight } from '../src/character-data.ts'
+import { characterRunSpeed, characterSoleHeight, sitDownDuration } from '../src/character-data.ts'
+import { createPartyDraw } from '../src/character-draw.ts'
+import { defaultPlayerStyle } from '../src/character-style.ts'
 import {
   availableSeat,
   counterZ,
+  entranceLounge,
   kiosk,
   kioskLocal,
   kioskPoint,
@@ -17,11 +20,55 @@ import {
   yardSeats
 } from '../src/courtyard.ts'
 import { crowdContact, crowdHeight, staffForBars, updateStaff } from '../src/crowd-motion.ts'
+import { danceFormat } from '../src/dance-assets.ts'
 import { sweepBuilding } from '../src/entrance-camera.ts'
 import { openAirPlacement } from '../src/open-air.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import type { Vec3 } from '../src/types.ts'
 import { floorAt, walkable } from '../src/venue.ts'
+import { testRig } from './character-rig.ts'
+
+test('both bench poses ease onto the cushion and rise without dropping through the rug', async () => {
+  const file = Bun.file(new URL('../public' + danceFormat.path(1), import.meta.url))
+  const dance = Bun.gunzipSync(await file.bytes())
+  const draw = createPartyDraw(await testRig(), [], [undefined, new Int16Array(dance.buffer, dance.byteOffset, dance.byteLength / 2)])
+  const { x, z, turns } = entranceLounge
+  const seat = yardSeats.find(s => s.turn === turns[0] && Math.hypot(s.position[0] - x, s.position[2] - z) < 2.33)!
+  for (const bodyIndex of [0, 1]) {
+    const feet: Vec3 = [...seat.position]
+    standBesideSeat(feet, seat.turn)
+    feet[1] = characterSoleHeight
+    const actor = createPlayer({ ...defaultPlayerStyle, bodyIndex, hairIndex: 0 }, [...feet], 1)
+    actor.turn = seat.turn
+    function height(t: number) {
+      const { vertices } = draw(actor, [], [0, 2, 0], t, t)
+      let bottom = Infinity, top = -Infinity
+      for (let i = 1; i < vertices.length; i += 11) {
+        bottom = Math.min(bottom, vertices[i])
+        top = Math.max(top, vertices[i])
+      }
+      // Allow for the beveled soles of the dance clip.
+      expect(bottom).toBeGreaterThan(-.035)
+      return top
+    }
+    const standing = height(3)
+    actor.position = [...seat.position]
+    actor.seated = true
+    actor.seatPose = 'bench'
+    expect(height(3.01)).toBeCloseTo(standing, 2)
+    const halfway = height(3.01 + sitDownDuration / 2)
+    const sitting = height(4)
+    expect(halfway).toBeLessThan(standing - .03)
+    expect(halfway).toBeGreaterThan(sitting + .03)
+    actor.position = feet
+    actor.seated = false
+    actor.seatPose = undefined
+    actor.idleClipIndex = 1
+    expect(height(4.01)).toBeCloseTo(sitting, 2)
+    for (let i = 1; i <= 24; i++) height(4.01 + i / 60)
+    expect(height(4.45)).toBeGreaterThan(sitting + .05)
+  }
+})
 
 test('all outdoor seats have a clear approach and face the table or the counter', () => {
   const outdoor = lounges.filter(group => group.y === 0)
@@ -53,6 +100,26 @@ test('all outdoor seats have a clear approach and face the table or the counter'
     expect(availableSeat(p, new Map([[1, peer]]))).not.toBe(seat)
   }
 })
+test('runners slide around every coffee table corner while a direct approach stops at the edge', () => {
+  for (const { y, furniture } of lounges) {
+    const { x, z, c, s, w, d } = furniture[0]
+    for (const dir of [-1, 1]) {
+      for (const side of [-1, 0, 1]) {
+        const u = side * (w + .1), v = dir * (d + .48)
+        const p: Vec3 = [x + c * u + s * v, y + characterSoleHeight, z - s * u + c * v]
+        const motion = createPlayerMotion(p)
+        for (let i = 0; i < 24; i++) motion.move(1 / 60, -dir * s * characterRunSpeed, -dir * c * characterRunSpeed)
+        const along = dir * ((p[0] - x) * s + (p[2] - z) * c)
+        if (side) {
+          expect(along).toBeLessThan(-d)
+          expect(side * ((p[0] - x) * c - (p[2] - z) * s)).toBeGreaterThanOrEqual(w + .19)
+        } else expect(along).toBeCloseTo(d + .19, 2)
+        expect(p[1]).toBeCloseTo(y + characterSoleHeight)
+      }
+    }
+  }
+})
+
 test('outside shelf picks the same 24 emojis and rejects distant or blocked orders', () => {
   expect(kioskTiles).toHaveLength(drinks.length)
   for (const { x, y, index } of kioskTiles) {

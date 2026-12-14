@@ -1,7 +1,8 @@
 import { characterSoleHeight, skinPalette } from './character-data.ts'
 import { createWalkingDog } from './character-dog.ts'
-import { hasWalkingDog, resolvePlayerStyle, streetLooks } from './character-style.ts'
+import { bottomColors, hasWalkingDog, resolvePlayerStyle, streetLooks, topColors } from './character-style.ts'
 import { kiosk, kioskPoint, kioskTurn } from './courtyard.ts'
+import { danceCount } from './dance-assets.ts'
 import { seededRandom } from './math.ts'
 import { danceFan, stagePoint, stageYaw } from './open-air.ts'
 import type { Player, PlayerStyle, Vec3 } from './types.ts'
@@ -35,12 +36,63 @@ export function updateDog(player: Player) {
   dog.stride = (player.distance ?? 0) * 5
 }
 
+// Choose the clothes and clip with the most space to their nearest match.
+// Only run at spawn so nudging someone never swaps their outfit or animation.
+function dancerSpawner(guests: Player[], random: () => number) {
+  const tops = new Float32Array(topColors.length), bottoms = new Float32Array(bottomColors.length)
+  const dances = new Float32Array(danceCount)
+  return (position: Vec3, seed: number, heading: number, variation = 0) => {
+    tops.fill(Infinity)
+    bottoms.fill(Infinity)
+    dances.fill(Infinity)
+    for (const guest of guests) {
+      const d = (position[0] - guest.position[0]) ** 2 + (position[2] - guest.position[2]) ** 2
+      const { topStyleIndex: top, bottomStyleIndex: bottom } = guest.style
+      const clip = guest.idleClipIndex - 1
+      tops[top] = Math.min(tops[top], d)
+      bottoms[bottom] = Math.min(bottoms[bottom], d)
+      dances[clip] = Math.min(dances[clip], d)
+    }
+
+    // Break ties with the existing seeded sequence, keeping the layout stable.
+    const start = Math.floor(random() * streetLooks.length)
+    let style = streetLooks[start].style, best = -1
+    for (let i = 0; i < streetLooks.length; i++) {
+      const candidate = streetLooks[(start + i) % streetLooks.length].style
+      const distance = Math.min(tops[candidate.topStyleIndex], bottoms[candidate.bottomStyleIndex])
+      if (distance > best) {
+        style = candidate
+        best = distance
+      }
+    }
+    const dancer = createPlayer({ ...style, skinColorIndex: Math.floor(random() * skinPalette.length) }, position, seed)
+    dancer.turn = heading + (random() - .5) * variation
+    dancer.crowdDancer = true
+    // Two distant guests can otherwise win both distance comparisons and
+    // look like synchronized copies from the other side of the floor.
+    for (const guest of guests) {
+      if (guest.style.topStyleIndex === style.topStyleIndex && guest.style.bottomStyleIndex === style.bottomStyleIndex) {
+        dances[guest.idleClipIndex - 1] = 0
+      }
+    }
+    const first = Math.floor(random() * danceCount)
+    let pick = first
+    for (let i = 1; i < danceCount; i++) {
+      const index = (first + i) % danceCount
+      if (dances[index] > dances[pick]) pick = index
+    }
+    dancer.idleClipIndex = pick + 1
+    guests.push(dancer)
+  }
+}
+
 // Ambient dancers have stable outfits, locations and clip IDs across clients.
 // They never occupy a multiplayer ID or appear in chat or the online count.
 export const indoorDancerCount = 144, stageDancerCount = 132
 export function createCrowd(openAir = false) {
   const random = seededRandom(openAir ? 8181 : 1999)
   const actors: Player[] = []
+  const spawn = dancerSpawner(actors, random)
   for (let attempt = 0; attempt < 1200 && actors.length < (openAir ? stageDancerCount : indoorDancerCount); attempt++) {
     let u: number, v: number
     if (openAir) {
@@ -60,15 +112,8 @@ export function createCrowd(openAir = false) {
     }
     const [x, , z] = openAir ? stagePoint(u, 0, v) : [u, 0, v]
     if (floorAt(x, z, 1) || actors.some(a => (x - a.position[0]) ** 2 + (z - a.position[2]) ** 2 < 2.6)) continue
-    const look = streetLooks[Math.floor(random() * streetLooks.length)]
-    const style = { ...look.style, skinColorIndex: Math.floor(random() * skinPalette.length) }
-    const dancer = createPlayer(style, [x, characterSoleHeight, z], actors.length + (openAir ? 301 : 1))
-    dancer.turn = openAir
-      ? stageYaw + Math.PI + .75 * Math.atan2(u, v) + (random() - .5) * 1.26
-      : Math.PI + (random() - .5) * 2.6
-    dancer.crowdDancer = true
-    dancer.idleClipIndex = 1 + Math.floor(random() * 8)
-    actors.push(dancer)
+    const heading = openAir ? stageYaw + Math.PI + .75 * Math.atan2(u, v) : Math.PI
+    spawn([x, characterSoleHeight, z], actors.length + (openAir ? 301 : 1), heading, openAir ? 1.26 : 2.6)
   }
   return actors
 }
@@ -76,19 +121,12 @@ export function createCrowd(openAir = false) {
 // Each session owns its dancers, including any nudges after spawning.
 export function partyDancers() {
   const guests = [...createCrowd(), ...createCrowd(true)]
+  const spawn = dancerSpawner(guests, seededRandom(3107))
   // Keep the approach to the counter open between the two dancing groups.
   for (const side of [-1, 1]) {
     for (const [u, v] of [[2.3, 6.6], [3.95, 7.85], [1.77, 9.3], [3.66, 10.48], [2.12, 12.25]]) {
       const i = guests.length
-      const actor = createPlayer(
-        streetLooks[(i * 7) % streetLooks.length].style,
-        kioskPoint(u * side, kiosk.deck + characterSoleHeight, -v),
-        301 + i
-      )
-      actor.crowdDancer = true
-      actor.turn = kioskTurn - side * 1.35 + Math.sin(i * 7)
-      actor.idleClipIndex = 1 + i % 8
-      guests.push(actor)
+      spawn(kioskPoint(u * side, kiosk.deck + characterSoleHeight, -v), 301 + i, kioskTurn - side * 1.35 + Math.sin(i * 7))
     }
   }
   return guests

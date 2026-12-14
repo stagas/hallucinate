@@ -167,6 +167,7 @@ export function createSwingDoorPhysics(count: 1 | 2 = 2, onPush?: (index: number
 
   return {
     turns: () => leaves.map(turn),
+    angle: () => leaves[0].angle,
     receivePush(index: number, angle: number, position: Vec3) {
       const leaf = leaves[index]
       if (near(position) && doorDistance(...contact(leaf, position, angle - leaf.angle)) < contactRadius) return

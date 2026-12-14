@@ -45,7 +45,10 @@ async function loadSeatedClips() {
   if (!response.ok || response.headers.get('content-type')?.includes('text/html')) {
     throw new Error(`Character seating download failed: ${response.status}`)
   }
-  const data = await readBinaryResponse(response)
+  return decodeSeatedClips(await readBinaryResponse(response))
+}
+
+export function decodeSeatedClips(data: Uint8Array) {
   const names = ['benchFemale', 'benchMale', 'chair', 'sleeping'] as const
   if (data.byteLength < names.length * 2 || data.byteLength % 2) throw new Error('Invalid character seating data')
   const samples = new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2)

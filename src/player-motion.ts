@@ -4,8 +4,10 @@ import { fallPoseEnd, gravity, jumpApex, jumpDuration, jumpEndSpeed, jumpOffset 
 import type { crowdContact } from './crowd-motion.ts'
 import { collideRoom } from './room-collision.ts'
 import { createSwingDoorPhysics, type DoorObstacle } from './swing-doors.ts'
-import type { Vec3 } from './types.ts'
+import type { Player, Vec3 } from './types.ts'
 import { floorAt, walkable } from './venue.ts'
+import { createStallDoors } from './washroom-doors.ts'
+import { inWashroom, washroom } from './washroom.ts'
 
 const stepHeight = .2
 const radius = .19
@@ -15,12 +17,18 @@ export function createPlayerMotion(
   position: Vec3,
   contact?: ReturnType<typeof crowdContact>,
   height = () => characterHeight,
-  hinges = createSwingDoorPhysics()
+  hinges = createSwingDoorPhysics(),
+  stallDoors = createStallDoors(position)
 ) {
   hinges.update(hall, position, 0, false, position, .18)
   let doors: DoorObstacle[] | undefined
   function underLintel(x: number, z: number) {
     return Math.abs(z) < .5 && Math.abs(x - doorX) < hall.doorWidth / 2
+  }
+  function headroom(x: number, z: number) {
+    if (underLintel(x, z)) return hall.doorHeight
+    if (inWashroom(x, z, .24)) return washroom.floor + (z > washroom.z + washroom.depth - .15 ? 2.65 : washroom.ceiling)
+    return Infinity
   }
   let flight: Flight | undefined
   let dirX = 0, dirZ = 0
@@ -29,7 +37,7 @@ export function createPlayerMotion(
     const step = flight ? 0 : stepHeight
     const point = collideRoom(position, x, z, step, radius, people, doors)
     if (!walkable(...point)) return
-    if (underLintel(...point) && position[1] + height() > hall.doorHeight) return
+    if (position[1] + height() > headroom(...point)) return
     const floor = floorAt(...point, radius) + characterSoleHeight
     if (floor > position[1] + step) return
     const progress = (point[0] - position[0]) * dirX + (point[1] - position[2]) * dirZ
@@ -51,7 +59,11 @@ export function createPlayerMotion(
   // pedestrian the player would actually reach after colliding with props.
   function advance(stride: number) {
     const x = position[0] + dirX * stride, z = position[2] + dirZ * stride
-    doors = Math.abs(position[2]) < 5 ? hinges.obstacles(position, [x, position[1], z]) : undefined
+    doors = inWashroom(position[0], position[2])
+      ? stallDoors.obstacles(x, z)
+      : Math.abs(position[2]) < 5
+      ? hinges.obstacles(position, [x, position[1], z])
+      : undefined
     if (contact?.touches(position, x, z, height())) {
       const clear = resolveMove(x, z, [])
       if (clear && clear.progress > .0001) {
@@ -78,6 +90,7 @@ export function createPlayerMotion(
 
   return {
     hinges,
+    stallDoors,
     fall() {
       if (!flight) flight = { kind: 'fall', speed: 0 }
     },
@@ -91,7 +104,8 @@ export function createPlayerMotion(
       const time = flight.kind === 'jump' ? flight.elapsed : jumpApex + flight.speed / gravity
       return Math.min(time, fallPoseEnd)
     },
-    move(dt: number, vx: number, vz: number) {
+    move(dt: number, vx: number, vz: number, peers?: ReadonlyMap<number, Player>) {
+      stallDoors.update(dt, peers)
       if (!flight && !vx && !vz) return
       const speed = Math.hypot(vx, vz)
       if (speed) {
@@ -111,8 +125,9 @@ export function createPlayerMotion(
         if (jump) jump.elapsed += step
         if (jump && rising) {
           position[1] = jump.takeoff + jumpOffset(jump.elapsed)
-          if (underLintel(position[0], position[2]) && position[1] + height() > hall.doorHeight) {
-            position[1] = hall.doorHeight - height() - .02
+          const roof = headroom(position[0], position[2])
+          if (position[1] + height() > roof) {
+            position[1] = roof - height() - .02
             flight = { kind: 'fall', speed: 0 }
           }
         }

@@ -9,10 +9,11 @@ export const S_LEAVE = 4
 export const S_SPAWN = 7
 export const C_HEARTBEAT = 9
 export const S_ONLINE = 10
+export const waterPacket = 16
 
 export const roomCount = 1
 export const positionScale = 100
-export const protocolVersion = 59
+export const protocolVersion = 61
 
 const angleScale = 256 / (Math.PI * 2)
 const motionSize = 14

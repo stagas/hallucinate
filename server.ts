@@ -1,7 +1,9 @@
 import type { ServerWebSocket } from 'bun'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { resolve, sep } from 'node:path'
-import { berghainPlaybackResponse } from './server/berghain-playback.ts'
+import { berghainPlaybackResponse, nextVideo } from './server/berghain-playback.ts'
 import { chatHistory, saveChatMessage } from './server/chat-history.ts'
+import { adminReply, C_ADMIN_LOGIN, C_NEXT_VIDEO, decodeAdminText, encodePlayback, S_ADMIN } from './src/admin-protocol.ts'
 import { hall } from './src/berghain.ts'
 import { buddha, onBuddhaLap } from './src/buddha.ts'
 import { characterSoleHeight } from './src/character-data.ts'
@@ -21,10 +23,12 @@ import {
   protocolToScene,
   protocolVersion,
   sceneToProtocol,
-  type SpawnPacket
+  type SpawnPacket,
+  waterPacket
 } from './src/protocol.ts'
 import { nearestSwing, onSwingArc } from './src/tree-swing.ts'
-import { worldLimit } from './src/venue.ts'
+import { indoors, worldLimit } from './src/venue.ts'
+import { fixtures, type Stall, stallAt, stalls, washroom } from './src/washroom.ts'
 
 type Session = {
   id: number
@@ -33,14 +37,20 @@ type Session = {
   rateReset: number
   messages: number
   chats: number
+  admin: boolean
+  logins: number
+  lastWater?: { index: number; until: number }
 }
 const doorPushes = new Map<number, { angle: number; stamp: number }>()
 const room = 'party'
+const adminPassword = process.env.ADMIN_PASSWORD
+const adminDigest = adminPassword ? createHash('sha256').update(adminPassword).digest() : undefined
+const lastSkip = { hall: 0, openAir: 0 }
 const members = new Map<number, Session>()
 const sessions = new Set<number>()
 const dist = resolve(import.meta.dir, 'dist')
 let nextId = 0
-type SharedSeat = ReturnType<typeof nearestSwing> | typeof buddha
+type SharedSeat = ReturnType<typeof nearestSwing> | typeof buddha | Stall
 const occupants = new Map<SharedSeat, number>()
 function releaseSeat(id: number) {
   for (const [site, guest] of occupants) if (guest === id) occupants.delete(site)
@@ -50,6 +60,7 @@ function join(ws: ServerWebSocket<Session>, state: SpawnPacket) {
   const { id, name } = ws.data
   if (!name) throw new Error('Missing nickname')
   ws.sendBinary(encodeRoomState({ selfId: id, room: 0, players: Array.from(members.values()).flatMap(peer => peer.state ?? []) }))
+  ws.sendBinary(new Uint8Array([S_ADMIN, ws.data.admin ? adminReply.ready : adminReply.locked]))
   for (const peer of members.values()) if (peer.name) ws.sendBinary(encodeNickname(peer.id, peer.name))
   for (const message of chatHistory(room)) ws.sendBinary(encodeChatMessage(message, true))
   for (const [index, push] of doorPushes) {
@@ -66,11 +77,49 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
   const { id, name, state } = data
   if (Date.now() >= data.rateReset) {
     data.rateReset = Date.now() + 2000
-    data.chats = data.messages = 0
+    data.chats = data.messages = data.logins = 0
   }
   if (++data.messages > 100) throw new Error('Rate limit')
   const type = view.getUint8(0)
   if (type === C_HEARTBEAT && view.byteLength === 1) return
+  if (type === C_ADMIN_LOGIN && state) {
+    if (++data.logins > 4) {
+      ws.sendBinary(new Uint8Array([S_ADMIN, adminReply.limited]))
+      return
+    }
+    const bytes = new Uint8Array(view.buffer, view.byteOffset + 1, view.byteLength - 1)
+    data.admin = !adminDigest || timingSafeEqual(adminDigest, createHash('sha256').update(bytes).digest())
+    ws.sendBinary(new Uint8Array([S_ADMIN, data.admin ? adminReply.ready : adminReply.denied]))
+    return
+  }
+  if (type === C_NEXT_VIDEO && state) {
+    if (!data.admin) {
+      ws.sendBinary(new Uint8Array([S_ADMIN, adminReply.locked]))
+      return
+    }
+    const outdoor = !indoors(protocolToScene(state.x), protocolToScene(state.y))
+    const stage = outdoor ? 'openAir' : 'hall'
+    if (Date.now() - lastSkip[stage] < 750) {
+      ws.sendBinary(new Uint8Array([S_ADMIN, adminReply.limited]))
+      return
+    }
+    try {
+      const { schedule, skipped } = nextVideo(outdoor, decodeAdminText(view))
+      const packet = encodePlayback(schedule)
+      if (!skipped) {
+        ws.sendBinary(packet)
+        ws.sendBinary(new Uint8Array([S_ADMIN, adminReply.changed]))
+        return
+      }
+      lastSkip[stage] = Date.now()
+      server.publish(room, packet)
+      ws.sendBinary(new Uint8Array([S_ADMIN, schedule ? adminReply.advanced : adminReply.empty]))
+    } catch (error) {
+      console.error('[party] Could not advance playback', error)
+      ws.sendBinary(new Uint8Array([S_ADMIN, adminReply.failed]))
+    }
+    return
+  }
   if (type === C_NICKNAME) {
     data.name = decodeClientChat(view, type)
     if (state) ws.publish(room, encodeNickname(id, data.name))
@@ -85,9 +134,26 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
     ws.publish(room, packet)
     return
   }
+  if (type === waterPacket && state && view.byteLength === 2) {
+    // Relay one start event. Each client animates the water and hands locally.
+    const fixture = fixtures[view.getUint8(1)]
+    if (!fixture || data.lastWater?.index === fixture.index && Date.now() < data.lastWater.until) return
+    const [x, , z] = fixture.outlet
+    if (
+      Math.hypot(protocolToScene(state.x) - x, protocolToScene(state.y) - z) > 1.9
+      || protocolToScene(state.height) > washroom.floor + .65
+    ) return
+    data.lastWater = { index: fixture.index, until: Date.now() + fixture.duration * 1000 - 100 }
+    ws.publish(room, new Uint8Array([waterPacket, fixture.index, id >> 8, id & 255]))
+    return
+  }
   if (type === doorPacket && state) {
     const { index, angle } = decodeDoorPush(view)
-    if (Math.hypot(protocolToScene(state.x) - hall.door[0], protocolToScene(state.y)) < 5.5 && protocolToScene(state.height) < hall.doorHeight + .6) {
+    const doorway = index < 2 ? hall : stalls[index - 2].room
+    if (
+      Math.hypot(protocolToScene(state.x) - doorway.door[0], protocolToScene(state.y) - doorway.door[1]) < (index < 2 ? 5.5 : 3)
+      && protocolToScene(state.height) < doorway.floor + doorway.doorHeight + .6
+    ) {
       doorPushes.set(index, { angle, stamp: Date.now() })
       ws.publish(room, encodeDoorPush(index, angle))
     }
@@ -121,6 +187,16 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
       throw new Error('Invalid lap position')
     }
     site = buddha
+  } else if (packet.seatedPose) {
+    const stall = stallAt(protocolToScene(packet.x), protocolToScene(packet.y))
+    if (stall) {
+      if (
+        packet.moving || packet.jumpTime !== undefined || packet.seatedPose !== 'chair'
+        || packet.height !== sceneToProtocol(stall.seat[1]) || packet.x !== sceneToProtocol(stall.seat[0])
+        || packet.y !== sceneToProtocol(stall.seat[2])
+      ) throw new Error('Invalid cubicle position')
+      site = stall
+    }
   }
   if (site) {
     const occupant = occupants.get(site)
@@ -131,7 +207,7 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
       packet.seatedPose = undefined
       packet.x = sceneToProtocol(site.beside.x)
       packet.y = sceneToProtocol(site.beside.z)
-      packet.height = sceneToProtocol(characterSoleHeight)
+      packet.height = sceneToProtocol(characterSoleHeight + ('kind' in site ? washroom.floor : 0))
     } else occupants.set(site, id)
   } else if (state?.seatedPose) releaseSeat(id)
   data.state = { ...packet, style, id }
@@ -151,7 +227,7 @@ const server = Bun.serve({
       if (sessions.size >= 512) return new Response('Full', { status: 503 })
       do nextId = nextId % 65535 + 1
       while (sessions.has(nextId))
-      if (server.upgrade(request, { data: { id: nextId, rateReset: 0, messages: 0, chats: 0 } })) {
+      if (server.upgrade(request, { data: { id: nextId, rateReset: 0, messages: 0, chats: 0, admin: !adminDigest, logins: 0 } })) {
         sessions.add(nextId)
         return
       }

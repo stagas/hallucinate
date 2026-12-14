@@ -4,6 +4,7 @@ import { fireLounge, kiosk, lounges, rugHalf } from './courtyard.ts'
 import { danceWear, footpathMap } from './grass-paths.ts'
 import { clamp, seededRandom, smoothstep } from './math.ts'
 import { rotateTree, tree, uplights } from './tree-site.ts'
+import { washroom } from './washroom.ts'
 import { bonfire } from './yard-obstacles.ts'
 
 // One tile supplies blade strokes (R), two scales of growth (GB), and a
@@ -61,7 +62,8 @@ function courtyardMap(tile: Uint8Array) {
       const wall = Math.max(Math.abs(x) - hall.width / 2, z, -z - hall.depth)
       const bar = Math.max(kiosk.x - x, x - kiosk.x - kiosk.depth, Math.abs(z - kiosk.z) - kiosk.half)
       const statue = Math.sqrt((x - buddha.x) ** 2 + (z - buddha.z) ** 2)
-      let gap = Math.min(wall, bar, statue - .65 * buddha.scale)
+      const wc = Math.max(Math.abs(x - washroom.x) - washroom.half - .2, Math.abs(z - washroom.z - .54) - washroom.depth - .74)
+      let gap = Math.min(wall, bar, wc, statue - .65 * buddha.scale)
       for (const rug of rugs) {
         const u = x - rug.x, v = z - rug.z
         gap = Math.min(gap, Math.max(Math.abs(u * rug.c - v * rug.s), Math.abs(u * rug.s + v * rug.c)) - rugHalf)
@@ -98,6 +100,11 @@ function courtyardMap(tile: Uint8Array) {
       let r = (33 + wear * (25 + 32 * dry)) * shade + amber
       let g = (60 + wear * (25 - 6 * dry)) * shade + amber * .68
       let b = (44 + wear * (9 - 5 * dry)) * shade + amber * .35
+      if (wc < 4) {
+        const light = 62 * Math.exp(-.32 * ((x - washroom.x) ** 2 + (z - washroom.z - washroom.depth - 1) ** 2))
+        g += light
+        b += light * .93
+      }
       if (root < 16) {
         for (let n = 0; n < lamps.length; n++) {
           const [u, v] = lamps[n]

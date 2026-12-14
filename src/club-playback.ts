@@ -15,3 +15,5 @@ export type ClubPlayback = StagePlayback & {
   receivedAt?: number
   openAir: StagePlayback
 }
+// No scheduled videos remain when the entire playlist has been blacklisted.
+export type PlaybackSchedule = ClubPlayback | null

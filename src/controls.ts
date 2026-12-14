@@ -3,12 +3,13 @@ import { pickDrink } from './bars.ts'
 import { buddha, onBuddhaLap } from './buddha.ts'
 import { cameraInputBlend, createCameraFollow, filterCameraInput, isScenePointerTarget, setSceneMouseDragging } from './camera-input.ts'
 import { cameraRay, createCameraMatrix, updateCameraMatrix } from './camera-matrix.ts'
-import { characterHeight, characterRunSpeed, characterSoleHeight, strollerWalkSpeed } from './character-data.ts'
+import { characterHeight, characterRunSpeed, characterSoleHeight, sitDownDuration, strollerWalkSpeed } from './character-data.ts'
 import { availableSeat, standBesideSeat } from './courtyard.ts'
 import { crowdContact } from './crowd-motion.ts'
 import { createEntranceCamera } from './entrance-camera.ts'
-import { bindKeyboardInput, isJumpHeld, readMoveInput } from './input.ts'
-import { clamp, mix, smoothAngle } from './math.ts'
+import { bindKeyboardInput, createMovementFilter, isJumpHeld, readMoveInput } from './input.ts'
+import { prompts } from './interaction-prompt.ts'
+import { clamp, mix, smoothAngle, smoothstep } from './math.ts'
 import { createMobileControls } from './mobile-controls.ts'
 import { danceCenter, openAirPlacement, openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
 import { createPlayerMotion } from './player-motion.ts'
@@ -17,6 +18,9 @@ import { createSwingDoorPhysics } from './swing-doors.ts'
 import { type createTreeSwing, nearestSwing } from './tree-swing.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { floorAt, indoors, seats, walkable } from './venue.ts'
+import { createWashroomActions } from './washroom-actions.ts'
+import { createStallDoors } from './washroom-doors.ts'
+import { cubicleCamera, stallAt } from './washroom.ts'
 
 export function createControls(
   canvas: HTMLCanvasElement,
@@ -25,6 +29,8 @@ export function createControls(
   network: {
     peers: ReadonlyMap<number, Player>
     swings: ReturnType<typeof createTreeSwing>[]
+    useWater: (index: number) => void
+    muted: () => boolean
     pushDoor: (index: number, angle: number) => void
     chat: (text: string) => boolean
   },
@@ -57,16 +63,39 @@ export function createControls(
       nudged = true
     }),
     () => characterHeight * player.resolvedStyle.age.size,
-    createSwingDoorPhysics(2, network.pushDoor)
+    createSwingDoorPhysics(2, network.pushDoor),
+    createStallDoors(p, network.pushDoor)
   )
-  const entrance = createEntranceCamera(motion.hinges, p, eye)
+  const restroom = createWashroomActions(player, network.peers, network.useWater, signal, network.muted)
+  const entrance = createEntranceCamera(motion.hinges, p, eye, motion.stallDoors.sweep)
   const follow = createCameraFollow()
+  const movement = createMovementFilter()
   let goal: Point | undefined
   let seat: Vec3 | undefined, seatTurn = 0, bench = false
   const pointers = new Map<number, Point>()
   let pinch = 0, press: Point | undefined
 
+  let fixedShot = false, firstFrame = true, focalScale = 1
+  let blend: { eye: Vec3; target: Vec3; time: number } | undefined
   let previousZoom: number | undefined
+  let seatView: { yaw: number; pitch: number; zoom: number; center: Vec3; time: number; duration: number } | undefined
+  function easeSeatView() {
+    if (firstFrame) {
+      yaw = desiredYaw
+      pitch = desiredPitch
+      zoom = desiredZoom
+      return
+    }
+    const duration = Math.max(sitDownDuration, .46 + .2 * Math.abs(desiredYaw - yaw))
+    seatView = { yaw, pitch, zoom, center: [...target], time: 0, duration }
+  }
+  function cancelSeatView() {
+    if (!seatView) return
+    seatView = undefined
+    desiredYaw = yaw
+    desiredPitch = pitch
+    desiredZoom = zoom
+  }
   function frameSeat() {
     if (p[2] <= 0 || !player.seated) return
     const couch = player.seatPose === 'bench'
@@ -81,16 +110,12 @@ export function createControls(
     if (player.seatPose === 'swing') {
       desiredPitch = -.08
       desiredZoom = clamp(desiredZoom, 3.6, 6)
-      return
+    } else {
+      previousZoom = desiredZoom
+      desiredPitch = lap ? .08 : couch ? .075 : .042
+      desiredZoom = lap ? (innerWidth < innerHeight ? 4.6 : 3.55) * buddha.scale : couch ? 4.6 : 2.86
     }
-    previousZoom = desiredZoom
-    if (lap) {
-      desiredPitch = .08
-      desiredZoom = (innerWidth < innerHeight ? 4.6 : 3.55) * buddha.scale
-      return
-    }
-    desiredPitch = couch ? .075 : .042
-    desiredZoom = couch ? 4.6 : 2.86
+    easeSeatView()
   }
   if (!view) frameSeat()
   else if (player.seated && typeof view.previousZoom === 'number' && Number.isFinite(view.previousZoom)) {
@@ -100,7 +125,8 @@ export function createControls(
     return { yaw: desiredYaw, pitch: desiredPitch, zoom: desiredZoom, previousZoom }
   }
   function stand(jumping = false) {
-    if (!player.seated) return
+    if (!player.seated || restroom.stand()) return
+    cancelSeatView()
     const swing = currentSwing(), anchor = swing.site
     if (swing.rider === player) {
       const rise = p[1] - (anchor.pivot - anchor.length)
@@ -115,27 +141,32 @@ export function createControls(
       desiredZoom = previousZoom
       previousZoom = undefined
     }
-    if (p[2] > 0) standBesideSeat(p, player.turn)
-    else p[2] = -4.42
+    if (p[2] > 0) {
+      easeSeatView()
+      standBesideSeat(p, player.turn)
+    } else p[2] = -4.42
     p[1] = floorAt(p[0], p[2], .19) + characterSoleHeight
     player.seated = false
     player.seatPose = undefined
   }
+  function stopMoving() {
+    movement.reset()
+    keys.clear()
+    mobile.reset()
+    goal = undefined
+  }
   function interact() {
+    if (motion.airTime === undefined && restroom.interact()) return stopMoving()
     const swing = currentSwing()
     if (player.seated) stand()
     else if (motion.airTime === undefined && swing.near(p)) {
       if (swing.rider) return
       // Ignore the last approach stride until a new movement input.
-      keys.clear()
-      mobile.reset()
-      goal = undefined
+      stopMoving()
       swing.sit(player)
       frameSeat()
     } else if (seat && motion.airTime === undefined) {
-      goal = undefined
-      keys.clear()
-      mobile.reset()
+      stopMoving()
       p[0] = seat[0]
       p[1] = seat[1]
       p[2] = seat[2]
@@ -156,10 +187,8 @@ export function createControls(
 
   function reset() {
     pointers.clear()
-    keys.clear()
+    stopMoving()
     setSceneMouseDragging(canvas, false)
-    mobile.reset()
-    goal = undefined
     press = undefined
   }
   function span() {
@@ -167,6 +196,8 @@ export function createControls(
     return Math.hypot(a[0] - b[0], a[1] - b[1])
   }
   function zoomBy(factor: number) {
+    if (fixedShot) return
+    cancelSeatView()
     desiredZoom = clamp(desiredZoom * factor, .8, 45)
   }
   window.addEventListener('pointerdown', event => {
@@ -189,8 +220,11 @@ export function createControls(
       if (pinch && current) zoomBy(pinch / current)
       pinch = current
     } else {
-      desiredYaw -= dx * .005
-      desiredPitch = clamp(desiredPitch + dy * .005, -.88, 1.49)
+      if (!fixedShot) {
+        cancelSeatView()
+        desiredYaw -= dx * .005
+        desiredPitch = clamp(desiredPitch + dy * .005, -.88, 1.49)
+      }
       if (press && Math.hypot(last[0] - press[0], last[1] - press[1]) > 5) press = undefined
     }
   }, { signal })
@@ -221,16 +255,26 @@ export function createControls(
   window.addEventListener('blur', reset, { signal })
 
   function update(dt: number, dance: number) {
-    const ease = cameraInputBlend(dt)
-    const manual = pointers.size > 0 || yaw !== desiredYaw || pitch !== desiredPitch || zoom !== desiredZoom
-    yaw = filterCameraInput(yaw, desiredYaw, ease)
-    pitch = filterCameraInput(pitch, desiredPitch, ease)
-    zoom = filterCameraInput(zoom, desiredZoom, 1 - Math.exp(-12 * dt))
+    const manual = !!seatView || pointers.size > 0 || yaw !== desiredYaw || pitch !== desiredPitch || zoom !== desiredZoom
+    if (seatView) {
+      seatView.time += dt
+      const t = smoothstep(0, seatView.duration, seatView.time)
+      yaw = mix(seatView.yaw, desiredYaw, t)
+      pitch = mix(seatView.pitch, desiredPitch, t)
+      zoom = mix(seatView.zoom, desiredZoom, t)
+      if (t >= 1) seatView = undefined
+    } else {
+      const ease = cameraInputBlend(dt)
+      yaw = filterCameraInput(yaw, desiredYaw, ease)
+      pitch = filterCameraInput(pitch, desiredPitch, ease)
+      zoom = filterCameraInput(zoom, desiredZoom, 1 - Math.exp(-12 * dt))
+    }
     const sin = Math.sin(yaw), cos = Math.cos(yaw)
     const input = readMoveInput(keys, player.input)
     let dx = input[0] * cos - input[2] * sin, dz = -input[0] * sin - input[2] * cos
     if (!enabled()) {
       dx = dz = 0
+      movement.reset()
       goal = undefined
     }
     if (dx || dz) goal = undefined
@@ -249,27 +293,36 @@ export function createControls(
     if (player.seated && onBuddhaLap(p[0], p[2]) && !availableSeat(p, network.peers)) stand()
     if (length) {
       stand()
-      player.turn = smoothAngle(player.turn, Math.atan2(dx, dz), 22, dt)
+      player.turn = smoothAngle(player.turn, Math.atan2(dx, dz), 14, dt)
     }
     const forward = goal ? -(dx * sin + dz * cos) / Math.max(1, length) : input[2]
-    yaw = follow(yaw, player.turn, length > 0, forward, manual || !!player.seated, dt)
+    yaw = follow(yaw, player.turn, length > 0, forward, manual || !!player.seated || fixedShot, dt)
     if (!manual) desiredYaw = yaw
-    const speed = (walking ? strollerWalkSpeed : characterRunSpeed) / Math.max(1, length)
+    const scale = 1 / Math.max(1, length)
+    movement.update(dx * scale, dz * scale, dt)
+    const moving = !!(movement.x || movement.z)
+    const speed = walking ? strollerWalkSpeed : characterRunSpeed
     const x = p[0], z = p[2]
     nudged = false
     entrance.update(dt, network.peers)
     for (const ride of swings) ride.update(dt)
-    motion.move(dt, dx * speed, dz * speed)
-    if (length) {
+    motion.move(dt, movement.x * speed, movement.z * speed, network.peers)
+    restroom.update(dt)
+    if (moving) {
       const distance = Math.hypot(p[0] - x, p[2] - z)
       if (!distance && !nudged) goal = undefined
       player.distance = (player.distance ?? 0) + distance
     }
     const airTime = motion.airTime
     player.motionBlend = mix(player.motionBlend, Number(!!length), 1 - Math.exp(-19 * dt))
-    player.mode = airTime !== undefined ? 'jump' : length ? walking ? 'walk' : 'run' : 'stand'
+    player.mode = airTime !== undefined ? 'jump' : moving ? walking ? 'walk' : 'run' : 'stand'
     player.modeTime = airTime
-    player.idleClipIndex = length || airTime !== undefined || player.seated || walking ? 0 : dance
+    const shot = !!stallAt(p[0], p[2]) || player.handWashTime !== undefined
+    if (shot !== fixedShot) {
+      if (!firstFrame) blend = { eye: [...eye], target: [...target], time: 0 }
+      fixedShot = shot
+    }
+    player.idleClipIndex = moving || airTime !== undefined || player.seated || walking || shot ? 0 : dance
     updateDog(player)
     seat = undefined
     if (!player.seated && airTime === undefined) {
@@ -287,8 +340,12 @@ export function createControls(
     target[0] = p[0]
     const couch = player.seated && player.seatPose === 'bench'
     const lap = player.seated && onBuddhaLap(p[0], p[2])
-    target[1] = lap ? buddha.height * .5
+    const eyeLevel = lap ? buddha.height * .5
       : p[1] + (couch ? 1.64 : player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
+    // Soften the steps at the stage and deck without delaying a jump or fall.
+    target[1] = !firstFrame && !player.seated && !seatView && !shot && airTime === undefined && Math.abs(eyeLevel - target[1]) < .45
+      ? filterCameraInput(target[1], eyeLevel, 1 - Math.exp(-14 * dt))
+      : eyeLevel
     target[2] = p[2]
     if (lap) {
       // Look past the side of the statue, leaving the rider beside the screen.
@@ -305,17 +362,45 @@ export function createControls(
       target[1] = mix(target[1], anchor.pivot - anchor.length + .77, hold)
       target[2] = mix(p[2], anchor.z, hold)
     }
+    if (seatView) {
+      const t = smoothstep(0, player.seated ? sitDownDuration : .35, seatView.time)
+      for (let i = 0; i < 3; i++) target[i] = mix(seatView.center[i], target[i], t)
+    }
     const flat = Math.cos(pitch)
     const vx = Math.sin(yaw) * flat, vy = Math.sin(pitch), vz = Math.cos(yaw) * flat
-    entrance.orbit(target, vx, vy, vz, zoom, dt)
+    const cubicle = cubicleCamera(p, eye, target, !!player.seated)
+    if (!cubicle) {
+      entrance.orbit(target, vx, vy, vz, zoom, dt)
+      restroom.camera(eye, target)
+    }
+    // Blend from the last presented frame, including a reversal halfway through the door.
+    if (blend) {
+      blend.time += dt
+      const t = smoothstep(0, .55, blend.time)
+      for (let i = 0; i < 3; i++) {
+        eye[i] = mix(blend.eye[i], eye[i], t)
+        target[i] = mix(blend.target[i], target[i], t)
+      }
+      if (t >= 1) blend = undefined
+    }
     // Keep a wide horizontal field of view on portrait screens.
-    const focalScale = couch || lap ? clamp(canvas.width / canvas.height, .5, 1) : 1
+    const framing = fixedShot || couch || lap ? clamp(canvas.width / canvas.height, .5, 1) : 1
+    if (firstFrame) focalScale = framing
+    else if (focalScale !== framing) focalScale = filterCameraInput(focalScale, framing, 1 - Math.exp(-8 * dt))
     updateCameraMatrix(camera, eye, target, canvas.width, canvas.height, focalScale, indoors(eye[0], eye[2]) ? 125 : 600)
-    const key = mobile.visible ? '×  ' : 'E  '
-    if (swing.rider === player) return key + 'Get off'
-    if (airTime === undefined && swing.near(p)) return swing.rider ? 'Swing occupied' : key + 'Sit on swing'
-    if (seat === buddha.seat.position) return key + 'Sit on lap'
-    return player.seated ? key + 'Stand up' : seat ? key + 'Sit down' : ''
+    firstFrame = false
+    const action = airTime === undefined && restroom.prompt()
+    if (action) return action
+    if (swing.rider === player) return prompts.getOff
+    if (airTime === undefined && swing.near(p)) return swing.rider ? prompts.swingOccupied : prompts.swing
+    if (seat === buddha.seat.position) return prompts.lap
+    if (player.seated) return prompts.stand
+    if (seat) return prompts.sit
   }
-  return { update, eye, camera, readView, mobile, reset, hinges: motion.hinges }
+  function activatePrompt() {
+    if (!enabled()) return
+    interact()
+    canvas.focus({ preventScroll: true })
+  }
+  return { update, eye, camera, readView, mobile, reset, interact: activatePrompt, hinges: motion.hinges, stallDoors: motion.stallDoors, restroom }
 }

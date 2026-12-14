@@ -17,9 +17,11 @@ import {
 import { addBox, addQuad, addTriangle } from './geometry.ts'
 import { add, cross, normalize, scale, subtract } from './math.ts'
 import type { Vec3, Vertex } from './types.ts'
+import { buildWashroom } from './washroom-mesh.ts'
+import { washroom } from './washroom.ts'
 
 // Surface codes shared with courtyard.frag
-const timber = 1, parquet = 2, fabric = 3, tuft = 4, metal = 5, lit = 6, menu = 7, rug = 8, tile = 9, channel = 11
+const timber = 1, parquet = 2, fabric = 3, tuft = 4, metal = 5, lit = 6, menu = 7, rug = 8, tile = 9, tabletop = 10, channel = 11
 const walnut: Vec3 = [.41, .185, .092], oak: Vec3 = [.48, .253, .147], ebony: Vec3 = [.136, .064, .06], brass: Vec3 = [.92, .56, .224]
 const copper: Vec3 = [.42, .189, .098], slate: Vec3 = [.077, .156, .19], ivory: Vec3 = [1, .72, .36], cherry: Vec3 = [.51, .063, .10]
 const tau = Math.PI * 2
@@ -60,7 +62,8 @@ function builder() {
     const color = ivory
     round(x, y - r * .68, z, r * .65, r * .74, color, lit, r, 7)
     round(x, y, z, r, r * .79, color, lit, r * .38, 7)
-    glow(x, y, z, color, r * (fixture ? 7 : 6))
+    // Keep each candle halo above the wood even with the camera at table height.
+    glow(x, y, z, color, r * (fixture ? 7 : 4.25))
     // The bulb and its halo share the stage fixture ID in the final vertex field.
     if (fixture) {
       for (let i = start; i < mesh.length; i++) mesh[i][10] = fixture
@@ -339,15 +342,14 @@ function sofa(b: Builder, style: Lounge['style'], color: Vec3) {
 }
 
 function coffeeTable(b: Builder) {
-  const { box, round, bulb, glow } = b
-  box(0, .377, 0, 1.34, .079, .83, walnut)
+  const { box, round, bulb } = b
+  box(0, .377, 0, 1.34, .079, .83, walnut, tabletop)
   box(0, .331, 0, 1.32, .026, .81, brass, metal)
   for (const s of [-1, 1]) box(s * .52, .169, 0, .088, .32, .613, ebony)
   for (const [x, z, height] of [[-.19, .041, .134], [.09, -.086, .241], [.224, .075, .169]]) {
     round(x, .422, z, .065, height, ivory, 0)
     bulb(x, .445 + height, z, .036)
   }
-  glow(0, .662, 0, [.84, .34, .08], .87)
 }
 
 function distantSofa({ box }: Builder, color: Vec3) {
@@ -363,7 +365,7 @@ function distantSofa({ box }: Builder, color: Vec3) {
 
 export function buildCourtyard() {
   const data: number[] = []
-  type Detail = 'near' | 'far'
+  type Detail = 'near' | 'far' | 'washroom' | 'fixtures'
   const batches: { center: Vec3; rotation: [number, number]; radius: number; first: number; count: number; halos: number; detail?: Detail }[] = []
   function batch({ mesh, lights }: Builder, center: Vec3, radius: number, rotation: [number, number], detail?: Detail) {
     batches.push({ center, rotation, radius, first: data.length / 11, count: mesh.length, halos: lights.length, detail })
@@ -398,5 +400,22 @@ export function buildCourtyard() {
       loungeBatch(lounge, 'far')
     } else loungeBatch(lounge)
   }
-  return { data: new Float32Array(data), batches }
+  const shell = builder(), details = builder()
+  buildWashroom(shell, details, plant)
+  const center: Vec3 = [washroom.x, washroom.floor, washroom.z]
+  batch(shell, center, 8, [1, 0], 'washroom')
+  batch(details, center, 8, [1, 0], 'fixtures')
+  // Berlin's two 32-segment strips. Only the outlet and elapsed time vary.
+  const waterFirst = data.length / 11
+  for (const tap of [false, true]) {
+    for (let i = 0; i <= 32; i++) {
+      const a = i * Math.PI / 16
+      for (const edge of [0, 1]) {
+        const r = tap ? .018 - edge * .007 : .145 * edge
+        const d = tap ? r : .207 * edge
+        data.push(r * Math.cos(a), tap ? .25 * edge : 0, d * Math.sin(a), 0, 0, 0, 0, tap ? 23 : 24, a, edge, 0)
+      }
+    }
+  }
+  return { data: new Float32Array(data), batches, waterFirst }
 }

@@ -2,6 +2,26 @@ import type { Vec3 } from './types.ts'
 
 export const touchInput = { move: [0, 0, 0] as Vec3, jumpHeld: false }
 
+// Ease the world-space direction after combining keyboard, stick or click input.
+// Brake more quickly than we accelerate to keep short taps precise near furniture.
+export function createMovementFilter() {
+  let x = 0, z = 0
+  return {
+    reset() {
+      x = z = 0
+    },
+    update(dx: number, dz: number, dt: number) {
+      const braking = !dx && !dz
+      const blend = 1 - Math.exp(-(braking ? 28 : 17) * dt)
+      x += (dx - x) * blend
+      z += (dz - z) * blend
+      if (braking && x * x + z * z < .0004) x = z = 0
+    },
+    get x() { return x },
+    get z() { return z }
+  }
+}
+
 export function readMoveInput(keys: Set<string>, target: Vec3) {
   let sideways = 0
   let forward = 0

@@ -26,7 +26,6 @@
         <svg viewBox="0 0 24 24"><path d="M3 8h4m4 0h10M3 16h10m4 0h4"/><circle cx="9" cy="8" r="2.3"/><circle cx="15" cy="16" r="2.3"/></svg>
       </button>
     </header>
-    <div id="prompt" hidden></div>
     <div id="player-controls"></div>
     <div id="destination-controls"></div>
     <div id="bar">
@@ -58,18 +57,43 @@
           </form>
         </div>
       </section>
-      <div id="media-controls" class="surface">
-        <button id="previous" aria-label="Previous dance"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
-        <button id="dance" aria-label="Toggle dancing">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="m3 3 3 5 6 1 5 2 4-4M12 9l-2 6 4 1 3 6M10 15l-4 6"/></svg>
+      <div id="actions">
+        <button id="prompt" type="button" class="surface" aria-keyshortcuts="E" hidden>
+          <kbd aria-hidden="true"></kbd> <span></span>
         </button>
-        <button id="next" aria-label="Next dance"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
+        <div id="media-controls" class="surface">
+          <button id="previous" aria-label="Previous dance"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
+          <button id="dance" aria-label="Toggle dancing">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="m3 3 3 5 6 1 5 2 4-4M12 9l-2 6 4 1 3 6M10 15l-4 6"/></svg>
+          </button>
+          <button id="next" aria-label="Next dance"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
+        </div>
       </div>
     </div>
   </div>
   <dialog id="pause" aria-label="Paused" class="guide-panel m-auto p-6 text-center">
     <h2 class="mb-4 text-xl font-bold">Paused</h2>
     <button class="rounded-lg bg-guide-gold px-6 py-2 font-bold text-black">Resume</button>
+  </dialog>
+  <dialog id="admin" aria-labelledby="admin-title">
+    <div class="admin-heading">
+      <h2 id="admin-title">Admin mode</h2>
+      <form method="dialog"><button class="tool" aria-label="Close admin mode">×</button></form>
+    </div>
+    <form id="admin-login" hidden>
+      <label for="admin-password">Password</label>
+      <input id="admin-password" type="password" autocomplete="current-password" enterkeyhint="go" required>
+      <button class="admin-action" type="submit">Unlock</button>
+    </form>
+    <div id="admin-actions" hidden>
+      <p id="admin-stage"></p>
+      <p class="mt-2 text-sm text-guide-muted">Skipping permanently blacklists the current video on both stages.</p>
+      <button class="admin-action" id="next-video">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16l12-8zM17 4h3v16h-3z"/></svg>
+        Next video
+      </button>
+    </div>
+    <p id="admin-status" role="status"></p>
   </dialog>
   <dialog id="settings">
     <form method="dialog"><button class="tool" aria-label="Close settings">×</button></form>

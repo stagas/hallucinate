@@ -15,6 +15,7 @@ import { drawCharacterBoxes, drawCharacterHair, uploadFloatBuffer } from './char
 import { createHairRenderMesh, updateHairInstances } from './character-hair.ts'
 import { createCourtyard } from './courtyard-render.ts'
 import { kiosk } from './courtyard.ts'
+import { danceCount } from './dance-assets.ts'
 import { createDancerBuffer, type DancerBatch } from './dancer-batch.ts'
 import { createExterior } from './exterior.ts'
 import bodyVertex from './glsl/avatar-surface.vert'
@@ -32,6 +33,9 @@ import { createTree, treeUniforms } from './tree.ts'
 import type { HairRenderMesh, Player, Vec3 } from './types.ts'
 import { indoors, interior, screen } from './venue.ts'
 import { setupCharacterBoxArray, setupVertexArray } from './vertex-array-setup.ts'
+import type { WaterRuns } from './washroom-actions.ts'
+import type { createStallDoors } from './washroom-doors.ts'
+import { inWashroom, washroom } from './washroom.ts'
 import { bonfire } from './yard-obstacles.ts'
 import { createCharacterBoxGeometry, createProgram, createSceneContext, programUniformLocation } from './webgl.ts'
 
@@ -40,7 +44,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   const assets = loadCharacterAssets()
   const hair = prepareHairMeshes(['pants', 'skirt', 'modern'])
   const dances = createCharacterDances(signal)
-  const first = dances.load(1, 'high')
+  // Load the crowd's full rotation alongside the scene so dancers don't
+  // all start on the same fallback clip.
+  const clips = Promise.all(Array.from({ length: danceCount }, (_, i) => dances.load(i + 1)))
   const artwork = createCharacterArtwork(gl, signal, Promise.resolve(prepareCharacterArtwork()), hair.then(h => h.shadows))
   const tree = createTree(gl, signal)
   const statue = createBuddha(gl, signal)
@@ -87,6 +93,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     gl.uniform4f(shader.uniform('stageFrame'), ...stageFrame)
     if (shader !== stage) {
       treeUniforms(gl, shader.program)
+      gl.uniform2f(shader.uniform('washroomCenter'), washroom.x, washroom.z)
       gl.uniform2f(shader.uniform('kioskCenter'), kiosk.x + kiosk.depth / 2, kiosk.z)
     }
   }
@@ -110,7 +117,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   const mode = body.uniform('avatarSurfaceMode')
   const visible: Player[] = [], activeHair: HairRenderMesh[] = []
   const [{ rig }, { meshes }, drawTree, drawYard, exterior, drawBuddha] = await Promise.all([
-    assets, hair, tree, courtyard, landscape, statue, artwork.ready, first
+    assets, hair, tree, courtyard, landscape, statue, artwork.ready, clips
   ])
   const hairGpu = meshes.map(mesh => createHairRenderMesh(gl, mesh))
   const draw = createPartyDraw(rig, meshes, dances.clips)
@@ -196,15 +203,28 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       turns: number[] | undefined,
       outside: boolean,
       throughDoor: boolean,
-      swings: readonly { angle: number }[]
+      swings: readonly { angle: number }[],
+      stallDoors: ReturnType<typeof createStallDoors>,
+      water: WaterRuns
     ) {
       const { viewProjection: matrix, frustum } = camera
-      const showRoom = !outside || throughDoor
+      // When the porch is outside the frustum, the opaque walls hide the entire garden.
+      const { x: wx, z: wz, opening, depth, ceiling, floor } = washroom
+      const inWC = inWashroom(eye[0], eye[2], -.05) && eye[1] < floor + ceiling
+      const enclosed = inWC && !boundsInFrustum(frustum, wx - opening, floor, wz + depth, wx + opening, floor + 2.65, wz + depth + .2)
+      const showRoom = !enclosed && (!outside || throughDoor)
       const { x, z } = openAirPlacement
-      const showStage = (outside || throughDoor) && boundsInFrustum(frustum, x - 54, 0, z - 54, x + 54, 40, z + 54)
+      const showStage = !enclosed && (outside || throughDoor) && boundsInFrustum(frustum, x - 54, 0, z - 54, x + 54, 40, z + 54)
       visible.length = 0
       function include(actor: Player) {
         const [x, y, z] = actor.position
+        if (enclosed && !inWashroom(x, z, .6)) return
+        if (inWC && z > wz + depth + 1.65) {
+          // A distant actor has to fit through the doorway's sight lines.
+          const near = wz + depth - eye[2], far = z - eye[2]
+          const side = (eye[0] - wx) * (far - near) + (x - wx) * near
+          if (Math.abs(side) > opening * far + 1.65 * (near + Math.abs(eye[0] - wx) + opening)) return
+        }
         // Cull only outside the view, with room for outstretched limbs and accessories.
         if (!boundsInFrustum(frustum, x - 1.65, y - .7, z - 1.65, x + 1.65, y + 2.8, z + 1.65)) return
         visible.push(actor)
@@ -212,14 +232,16 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       for (const actor of others) {
         if (throughDoor || indoors(actor.position[0], actor.position[2]) !== outside) include(actor)
       }
-      for (const actor of crowd) {
-        if (indoors(actor.position[0], actor.position[2]) ? showRoom : outside || throughDoor) include(actor)
+      if (!enclosed) {
+        for (const actor of crowd) {
+          if (indoors(actor.position[0], actor.position[2]) ? showRoom : outside || throughDoor) include(actor)
+        }
       }
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.enable(gl.DEPTH_TEST)
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
       const lights = reduced ? undefined : fixtures(hall, songTime)
-      if (outside || throughDoor) {
+      if (!enclosed && (outside || throughDoor)) {
         gl.activeTexture(gl.TEXTURE0)
         gl.bindTexture(gl.TEXTURE_2D, effects.texture)
         if (outside) exterior.building(camera, eye, songTime, lights)
@@ -235,11 +257,13 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
         gl.drawArrays(gl.TRIANGLES, 0, mesh.opaque)
       }
       if (outside || throughDoor) {
-        drawBuddha(camera)
-        exterior.ground(camera, eye, time, player.position)
+        if (!enclosed) {
+          drawBuddha(camera)
+          exterior.ground(camera, eye, time, player.position)
+        }
         // One intensity sample per frame for the hearth, furniture, bodies and hair.
         fireLamp[2] = reduced ? 1 : 1 + .064 * Math.sin(time * 5.7) + .043 * Math.sin(time * 9.3 + .8 * Math.sin(time * 3.1))
-        drawYard(camera, eye, stageTime, reduced, fireLamp)
+        drawYard(camera, eye, stageTime, reduced, fireLamp, stallDoors, water, enclosed)
       }
       if (turns) doors(matrix, turns, eye, .63, !showRoom)
       // Let opaque dancers occlude the more expensive mirror reflections.

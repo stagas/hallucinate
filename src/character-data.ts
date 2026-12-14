@@ -45,6 +45,7 @@ export const characterDimensionScale = characterHeight / 1.0847924447152764
 export const characterScale = 0.007 * characterDimensionScale
 export const characterShoeDepth = 0.05
 export const characterSoleHeight = characterShoeDepth * characterDimensionScale / 2
+export const sitDownDuration = .62
 export const characterFloor = characterSoleHeight
 export const strollerHandle = { width: 0.50, height: 1.03, forward: 0.32 }
 export const strollerLength = 1.25

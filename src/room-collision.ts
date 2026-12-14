@@ -1,11 +1,11 @@
 import { doorX, hall } from './berghain.ts'
 import { characterHeight, characterSoleHeight } from './character-data.ts'
-import { seatingGroups, yardSolids } from './courtyard.ts'
+import { seatingGroups } from './courtyard.ts'
 import { stageBoxes, stageDistanceSq } from './open-air.ts'
 import { type CollisionEdge, slideCircle } from './slide-circle.ts'
 import type { DoorObstacle } from './swing-doors.ts'
 import type { Player, Point, Vec3 } from './types.ts'
-import { solids } from './venue.ts'
+import { sceneSolids } from './venue.ts'
 import { nearProp, roundProps } from './yard-obstacles.ts'
 
 // CityVibe's pedestrianObstacle is a 24 cm square. The moving avatar is
@@ -60,7 +60,7 @@ export function collideRoom(
     if (cx - w > right + reach || cx + w < left - reach || cz - d > front + reach || cz + d < back - reach) return
     boxes.push({ left: cx - w, right: cx + w, back: cz - d, front: cz + d, radius })
   }
-  for (const solid of (oz > 1 ? yardSolids : solids)) {
+  for (const solid of sceneSolids(ox, oz)) {
     if (solid.top > from[1] - characterSoleHeight + step) add(solid.x, solid.z, solid.w, solid.d, propRadius)
   }
   if (oz > 1) for (const group of seatingGroups) {

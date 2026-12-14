@@ -10,6 +10,7 @@ uniform bool steady;
 uniform bool exteriorVisible;
 uniform vec4 stageFrame;
 uniform vec2 kioskCenter;
+uniform vec2 washroomCenter;
 uniform float treeScale;
 uniform float stageTime;
 #include "./tree-lights.glsl"
@@ -45,6 +46,13 @@ vec3 dancerColor(vec3 color, vec3 normal, vec3 world) {
     float wash = 1.-smoothstep(3.,6.,length(bar+vec2(0.,2.)));
     fill += wash * mix(vec3(.32,.08,.8),vec3(.95,.04,.14),.5+.47*sin(bar.x))*(.21-.21*normal.y);
     outdoor += (color+.16)*fill;
+  }
+  vec2 wc = world.xz-washroomCenter;
+  if(abs(wc.x)<5.3 && abs(wc.y)<5.4) {
+    float halo = .26+.28*edge*edge;
+    vec3 fill = vec3(.12,.79,.74)*max(0.,normal.x+.38*normal.y)*halo;
+    fill += vec3(.72,.12,.28)*max(0.,normal.z+.3*normal.y)*halo;
+    outdoor += (color+.21)*fill;
   }
   vec2 hearth = world.xz - fireLamp.xy;
   if (dot(hearth,hearth) < 42.) {

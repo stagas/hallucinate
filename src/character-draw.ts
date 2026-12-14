@@ -1,5 +1,6 @@
 import type { CrowdBoxBatch } from './crowd-boxes.ts'
 import { indoors } from './venue.ts'
+import { sink, washroom } from './washroom.ts'
 
 import { miniThighShadowEnd, miniThighStart, skirtWaistRise, torsoHemFloor, torsoWidthScale } from './character-body-profile.ts'
 import { sampleDancePose } from './character-dances.ts'
@@ -13,6 +14,7 @@ import {
   picnicSeatLift,
   picnicTorsoPitch,
   shoe,
+  sitDownDuration,
   strollerHandle
 } from './character-data.ts'
 import { addWalkingDog } from './character-dog-mesh.ts'
@@ -85,6 +87,7 @@ export type CharacterInput = {
   modeTime?: number
   ledge?: Player['ledge']
   waterEntrySpeed?: number
+  handWashTime?: number
   seated?: boolean
   seatPose?: Player['seatPose']
   driving?: Player['driving']
@@ -120,13 +123,14 @@ const thighUp: Vec3 = [0, 0, 0]
 const thighDirection: Vec3 = [0, 0, 0]
 const thighStretch: Vec3 = [0, 0, 0]
 
-type PoseTransition = {
-  mode: CharacterInput['mode'] | 'hang'
+type Placement = Pick<CharacterInput, 'position' | 'turn'>
+type PoseTransition = Placement & {
+  mode: CharacterInput['mode'] | 'hang' | 'seated'
   dance?: Int16Array
   startedAt: number
   duration: number
   waterEntrySpeed: number
-  lastHeight?: number
+  seatFrom?: Placement
   from: Vec3[]
   pose: Vec3[]
 }
@@ -306,7 +310,8 @@ function addRenderedCharacter(
   const handsFixed = !!player.seated || style.age.stroller
   const garments = options.garments.begin(target, options.previewItem ? undefined : style)
   const partCount = characterPartPlans.length
-  bodyArmFix.fill(handsFixed ? 1 : 0)
+  const washTime = player.handWashTime
+  bodyArmFix.fill(handsFixed || washTime !== undefined ? 1 : 0)
   const item = local ? options.previewItem : undefined
   const travelJetpack = local && options.character.travelJetpack
   const jetpack = travelJetpack || hasJetpack(player.style)
@@ -344,6 +349,26 @@ function addRenderedCharacter(
       const sweep = 0.30 + Math.sin(elapsed * 15) * 0.13
       lerpVec3(pose[forearm], [x + cos * 0.25 + sin * 0.09, y + 0.08, z - sin * 0.25 + cos * 0.09], weight)
       lerpVec3(pose[hand], [x + cos * sweep + sin * 0.10, y + 0.33, z - sin * sweep + cos * 0.10], weight)
+    }
+  }
+  if (washTime !== undefined && !handsFixed) {
+    // Lift before reaching over the rim, then retract before lowering the arms.
+    const phase = Math.min(washTime, sink.duration - washTime)
+    const lift = smoothstep(0, .13, phase), extend = smoothstep(0, .28, phase)
+    const rim = washroom.floor + sink.rim
+    const stroke = Math.sin(washTime * 12)
+    for (const [index, [arm, forearm, hand]] of arms.entries()) {
+      const shoulder = pose[arm], elbow = pose[forearm], wrist = pose[hand]
+      const side = index === 0 ? 1 : -1
+      const rub = stroke * side
+      const reach = sink.reach + rub * 0.045
+      const offset = side * (0.036 + rub * 0.012)
+      elbow[0] = mix(elbow[0], shoulder[0] + sin * .13, extend)
+      elbow[1] = mix(elbow[1], rim + .14, lift)
+      elbow[2] = mix(elbow[2], shoulder[2] + cos * .13, extend)
+      wrist[0] = mix(wrist[0], player.position[0] + sin * reach + cos * offset, extend)
+      wrist[1] = mix(wrist[1], rim + .068 + rub * .012, lift)
+      wrist[2] = mix(wrist[2], player.position[2] + cos * reach - sin * offset, extend)
     }
   }
   const draw = ++endpointDraw
@@ -533,7 +558,7 @@ function renderPose(
   dance?: Int16Array,
   clubTime?: number
 ) {
-  const mode = player.ledge ? 'hang' : player.mode
+  const mode = player.seated ? 'seated' : player.ledge ? 'hang' : player.mode
   const jumping = mode === 'jump'
   const swimOffset = player.mode === 'swimStand' ? -0.92 : player.mode === 'swimMove' ? -0.34 : 0
   if (transition && (transition.mode !== mode || transition.dance !== dance)) {
@@ -541,29 +566,31 @@ function renderPose(
     const danceChanged = transition.dance !== dance
     transition.mode = mode
     transition.dance = dance
+    const changingSeat = previousMode === 'seated' || mode === 'seated'
     const swimTransition = swimOffset !== 0 || previousMode === 'swimStand' || previousMode === 'swimMove'
     if (
-      transition.pose.length && (danceChanged || swimTransition || jumping || previousMode === 'jump' || mode === 'hang' || previousMode === 'hang')
+      transition.pose.length
+      && (changingSeat || danceChanged || swimTransition || jumping || previousMode === 'jump' || mode === 'hang' || previousMode === 'hang')
     ) {
       const previous = transition.pose
       transition.pose = transition.from
       transition.from = previous
-      if (transition.lastHeight !== undefined) {
-        // The NPC collision position switches to the new surface before the pose blends.
-        const heightDelta = transition.lastHeight - player.position[1]
-        for (const point of previous) point[1] += heightDelta
+      // Physics reserves or releases the seat immediately. Start the visual
+      // motion at the last displayed position, even if a rise was interrupted.
+      if (changingSeat || transition.seatFrom) {
+        transition.seatFrom = { position: [...transition.position], turn: transition.turn }
       }
       transition.startedAt = time
-      if (mode === 'hang') transition.duration = ledgeBlendDuration
+      if (mode === 'seated') transition.duration = sitDownDuration
+      else if (mode === 'hang') transition.duration = ledgeBlendDuration
       else if (swimTransition) transition.duration = 0.35
       else if (jumping) transition.duration = takeoffBlendDuration
+      else if (changingSeat) transition.duration = mode === 'stand' ? .36 : .2
       else if (previousMode === 'jump' || previousMode === 'hang') transition.duration = landingBlendDuration
       else transition.duration = dance ? danceEnterBlendDuration : danceExitBlendDuration
       transition.waterEntrySpeed = swimOffset !== 0 ? player.waterEntrySpeed ?? 0 : 0
     }
   }
-
-  if (transition?.lastHeight !== undefined) transition.lastHeight = player.position[1]
 
   // Keep the source pose relative to the avatar as it moves and turns.
   const relative = !!transition || player.seated
@@ -571,12 +598,9 @@ function renderPose(
   const turn = relative ? 0 : player.turn
   const target = transition?.pose ?? placedPose
   const clip = player.seated && !player.picnic ? seatedClip(rig, player) : undefined
-  if (clip) {
-    const pose = sampleSeatedPose(clip, time, target ?? [], player, rig)
-    return placeCharacterPose(pose, player.position, player.turn, 1, placedPose)
-  }
   let pose: Vec3[]
-  if (player.ledge) pose = hangCharacterPose(rig, player.ledge, avatarAge(player.style).size, target)
+  if (clip) pose = sampleSeatedPose(clip, time, target ?? [], player, rig)
+  else if (player.ledge) pose = hangCharacterPose(rig, player.ledge, avatarAge(player.style).size, target)
   else if (dance && clubTime !== undefined) pose = sampleClubDance(dance, clubClipTime(clubTime, player.idleClipIndex), target ?? [])
   else if (dance) pose = dancePose(dance, Math.max(0, time - (player.danceStartedAt ?? 0)), target ?? [])
   else {
@@ -596,15 +620,14 @@ function renderPose(
       cacheFrame
     )
   }
-  if (player.seated) {
+  if (player.seated && !clip) {
     if (player.picnic) picnicCharacterPose(pose, player.picnic.pose, avatarAge(player.style).size)
     else seatCharacterPose(pose)
-    return placeCharacterPose(pose, player.position, player.turn, 1, placedPose)
   }
   const height = position[1]
   // Network jumps carry a takeoff height. Local physics already includes the vertical displacement.
   // Blend the waterline offset together with the limbs so a stroke starts at the visible waterline.
-  if (!dance && !player.ledge) {
+  if (!player.seated && !dance && !player.ledge) {
     const waterline = height - characterSoleHeight
     groundCharacterPose(pose, waterline + swimOffset, jumping && !player.jumpPositionIncludesLift ? height + jumpStartBottom(rig) : undefined)
     if (player.mode === 'swimMove') liftSwimHead(pose, waterline, turn)
@@ -612,9 +635,22 @@ function renderPose(
 
   if (transition) {
     // Include the on-foot jetpack arm position in the pose being blended.
-    if (!dance && swimOffset === 0 && (player.travelJetpack || hasJetpack(player.style))) setJetpackArmPose(pose, unturnedPose)
+    if (!player.seated && !dance && swimOffset === 0 && (player.travelJetpack || hasJetpack(player.style))) setJetpackArmPose(pose, unturnedPose)
     const elapsed = time - transition.startedAt
-    const weight = 1 - smoothstep(0, transition.duration, elapsed)
+    let weight = 1 - smoothstep(0, transition.duration, elapsed)
+    setVec3(transition.position, player.position)
+    transition.turn = player.turn
+    const from = transition.seatFrom
+    if (from && weight > 0) {
+      // Turn toward the seat's heading before bending the knees. Interpolate
+      // the feet and cushion origins together with their respective poses.
+      const delta = player.turn - from.turn
+      const angle = Math.atan2(Math.sin(delta), Math.cos(delta))
+      const lead = player.seated ? .22 * Math.abs(angle) / Math.PI : 0
+      transition.turn = from.turn + angle * smoothstep(0, transition.duration - lead, elapsed)
+      weight = 1 - smoothstep(lead, transition.duration, elapsed)
+      lerpVec3(transition.position, from.position, weight)
+    } else transition.seatFrom = undefined
     if (weight > 0) {
       // Preserve the impact velocity at contact and ease it to zero at the end of the blend.
       const remaining = 1 - elapsed / transition.duration
@@ -624,10 +660,10 @@ function renderPose(
         point[1] -= carry
       }
     }
-    return placeCharacterPose(pose, player.position, player.turn, 1, placedPose)
+    return placeCharacterPose(pose, transition.position, transition.turn, 1, placedPose)
   }
 
-  return dance || player.ledge ? placeCharacterPose(pose, player.position, player.turn, 1, placedPose) : pose
+  return player.seated || dance || player.ledge ? placeCharacterPose(pose, player.position, player.turn, 1, placedPose) : pose
 }
 
 function hangCharacterPose(rig: CharacterRig, ledge: NonNullable<CharacterInput['ledge']>, size: number, target?: Vec3[]) {
@@ -1710,20 +1746,42 @@ function limbBoxes(plan: typeof characterPartPlans[number], style: ResolvedPlaye
 
 function skirtFit(pose: Vec3[], length: number, waistAcross: Vec3, lapFloor?: number, benchAcross?: Vec3, swinging = false) {
   const hips = pose[hipsIndex]
-  const leftHem = add(scale(pose[leftUpLegIndex], 1 - length), scale(pose[leftLegIndex], length))
-  const rightHem = add(scale(pose[rightUpLegIndex], 1 - length), scale(pose[rightLegIndex], length))
-  const hem = scale(add(leftHem, rightHem), 0.5)
+  const left = pose[leftLegIndex], right = pose[rightLegIndex]
   const waistAxis = normalize(subtract(pose[neckIndex], hips))
+  const lapUp: Vec3 = swinging ? waistAxis : [0, 1, 0]
+  const lapAxis = benchAcross && normalize(cross(lapUp, benchAcross))
+  // During a dance-to-seat blend the thighs can still run parallel to the
+  // lap opening. Only project along them once both legs extend through it.
+  const onLap = (lapFloor !== undefined || swinging) && (!lapAxis || (
+    dot(subtract(pose[leftUpLegIndex], left), lapAxis) > .15 && dot(subtract(pose[rightUpLegIndex], right), lapAxis) > .15
+  ))
+  // A wide stance pulls the fabric up the thighs. Move the leg clipping
+  // plane with the hem so the knees can emerge outside the skirt.
+  const spread = onLap ? 0 : smoothstep(.34, .68, Math.hypot(left[0] - right[0], left[2] - right[2]))
+  length = mix(length, .52, spread)
+  const leftHem = add(scale(pose[leftUpLegIndex], 1 - length), scale(left, length))
+  const rightHem = add(scale(pose[rightUpLegIndex], 1 - length), scale(right, length))
+  const hem = scale(add(leftHem, rightHem), 0.5)
   const waistband = add(hips, scale(waistAxis, skirtWaistRise))
+  // Let the fabric between the thighs hang down in a deep squat.
+  const kick = smoothstep(.06, .30, Math.abs(left[1] - right[1]))
+  hem[1] -= (1 - kick) * spread * Math.max(0, .22 - (waistband[1] - hem[1]))
   // Crossed knees can tilt the line between the thighs. Keep the opening level with the bench.
-  const lap = lapFloor === undefined && !swinging ? undefined : {
+  const lap = !onLap ? undefined : {
     across: benchAcross ?? normalize(subtract(leftHem, rightHem)),
     floor: lapFloor ?? -Infinity,
     supportedHalfWidth: benchAcross ? Math.abs(dot(subtract(leftHem, hem), benchAcross)) + 0.055 : undefined
   }
   // A swinging lap tilts with the plank. Fit the hem to the thighs rather
   // than the moving calves, and leave the world-space floor clamp disabled.
-  const axis = lap ? normalize(cross(swinging ? waistAxis : [0, 1, 0], lap.across)) : normalize(subtract(waistband, hem))
+  const axis = lap ? lapAxis ?? normalize(cross(lapUp, lap.across)) : normalize(subtract(waistband, hem))
+  // Keep the bent knee just beneath the fabric on high kicks. Projecting
+  // an entire raised joint onto the hem would leave a flat spike.
+  if (!lap && kick) {
+    const knee = left[1] > right[1] ? left : right
+    const lift = dot(subtract(knee, hem), axis) + .025
+    if (lift > 0) knee[1] -= kick * lift / Math.max(.6, axis[1])
+  }
   return { leftHem, rightHem, hem, waistAxis, waistAcross, waistband, axis, lap }
 }
 
@@ -1780,9 +1838,11 @@ function addCharacterSkirt(
       fitCalf(leftLeg, pose[leftFootIndex])
       fitCalf(rightLeg, pose[rightFootIndex])
     }
-    const widthEase = Math.max(0, hemWidth / (waist * 0.49) - 1)
-    const depthEase = Math.max(hemDepth, lap ? 0 : depth * 0.50) / (depth * 0.50) - 1
-    const rearEase = lap ? 0 : Math.max(0, rearClearance(leftUp, leftHem), rearClearance(rightUp, rightHem))
+    // A calf almost parallel to the hem can extend all the way to the
+    // ankle inside the fitting slice. Limit the stretch of the actual cloth.
+    const widthEase = Math.max(0, Math.min(hemWidth, .30) / (waist * 0.49) - 1)
+    const depthEase = Math.max(Math.min(hemDepth, .19), lap ? 0 : depth * 0.50) / (depth * 0.50) - 1
+    const rearEase = lap ? 0 : Math.min(.07, Math.max(0, rearClearance(leftUp, leftHem), rearClearance(rightUp, rightHem)))
     drawGarment(output, 'skirt', hem, waistband, hemAcross, waist, depth, style, 0, simple, reduced, false, 0, {
       width: widthEase,
       depth: depthEase,
@@ -1795,7 +1855,7 @@ function addCharacterSkirt(
 
     function fitThigh(hip: Vec3, knee: Vec3) {
       const thigh = subtract(knee, hip)
-      const normal = dot(thigh, axis)
+      const normal = Math.max(.10, Math.abs(dot(thigh, axis)))
       // A diagonal thigh needs a wider opening where it crosses the hem plane.
       hemWidth = Math.max(hemWidth, halfSpread + clearance * Math.hypot(1, dot(thigh, side) / normal))
       hemDepth = Math.max(hemDepth, clearance * Math.hypot(1, dot(thigh, forward) / normal))
@@ -1961,7 +2021,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
     function atStage(actor: CharacterInput) {
       return !indoors(actor.position[0], actor.position[2])
     }
-    function poseFor(actor: CharacterInput) {
+    function drawActor(actor: CharacterInput, batch: DancerBatch, local = false) {
       const dance = characterDance(actor, options)
       const walking = actor.mode === 'walk'
       let base: SampledPose | undefined
@@ -1980,15 +2040,21 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
       }
       let transition = transitions.get(actor)
       if (!transition && !studio && !actor.crowdDancer) {
-        transition = { mode: actor.mode, startedAt: -Infinity, duration: 0, waterEntrySpeed: 0, from: [], pose: [] }
+        transition = {
+          mode: actor.mode, startedAt: -Infinity, duration: 0, waterEntrySpeed: 0, from: [], pose: [],
+          position: [...actor.position], turn: actor.turn
+        }
         transitions.set(actor, transition)
       }
-      return renderPose(rig, time, actor, base, undefined, points, 0, transition, dance, atStage(actor) ? stageTime : songTime)
+      const pose = renderPose(rig, time, actor, base, undefined, points, 0, transition, dance, atStage(actor) ? stageTime : songTime)
+      if (local && studio) standForFitting(pose, actor.position, actor.turn)
+      const model = transition?.seatFrom ? { ...actor, position: transition.position, turn: transition.turn } : actor
+      addRenderedCharacter(batch.vertices, batch.boxes, batch.hair, model, options, pose, local)
+      if (actor.dog) {
+        addLeashedDog(batch.vertices, batch.boxes, undefined, actor.dog, model, actor.resolvedStyle ?? resolvePlayerStyle(actor.style), pose, options, local)
+      }
     }
-    const local = poseFor(character)
-    if (studio) standForFitting(local, character.position, character.turn)
-    addRenderedCharacter(vertices, boxes, hair, character, options, local, true)
-    if (character.dog) addLeashedDog(vertices, boxes, undefined, character.dog, character, resolvePlayerStyle(character.style), local, options, true)
+    drawActor(character, live, true)
     activeBatches.length = 0
     for (const batch of crowdBatches.values()) batch.actors.length = 0
     for (const actor of players) {
@@ -2000,9 +2066,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
         batch.actors.push(actor)
         continue
       }
-      const pose = poseFor(actor)
-      addRenderedCharacter(vertices, boxes, hair, actor, options, pose, false)
-      if (actor.dog) addLeashedDog(vertices, boxes, undefined, actor.dog, actor, actor.resolvedStyle, pose, options, false)
+      drawActor(actor, live)
     }
     if (vertices.length) activeBatches.push(live)
     for (const [key, batch] of crowdBatches) {
@@ -2010,9 +2074,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
       activeBatches.push(batch)
       const index = Math.abs(key)
       if (batch.begin(clubClipTime(key < 0 ? stageTime : songTime, index), dances[index] ?? options.crowdDanceFallback)) {
-        for (const actor of batch.actors) {
-          addRenderedCharacter(batch.vertices, batch.boxes, batch.hair, actor, options, poseFor(actor), false)
-        }
+        for (const actor of batch.actors) drawActor(actor, batch)
       }
       appendVertexWriter(boxes, batch.boxes)
       appendVertexWriter(hair, batch.hair)

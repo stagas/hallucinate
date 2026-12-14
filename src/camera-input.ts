@@ -1,4 +1,4 @@
-import { mix, smoothAngle } from './math.ts'
+import { clamp, mix } from './math.ts'
 
 export function isScenePointerTarget(target: EventTarget | null, canvas: HTMLCanvasElement) {
   // When a video wall is interactive, the viewport receives input outside the video.
@@ -52,22 +52,29 @@ export function filterCameraInput(current: number, target: number, blend: number
   return Math.abs(target - next) < 0.0001 ? target : next
 }
 
-// As in Berlin, follow the heading gently during movement and finish the
-// turn faster on release. Party's yaw points from the avatar toward the eye.
+// Yaw points from the avatar toward the eye. Carry angular velocity through
+// direction changes and release so the camera eases into the final turn.
 export function createCameraFollow() {
-  let wasMoving = false, returning = false
+  let active = false, velocity = 0
   return (yaw: number, heading: number, moving: boolean, forward: number, manual: boolean, dt: number) => {
-    if (wasMoving && !moving) returning = true
-    wasMoving = moving
+    if (moving) active = true
     if (manual || forward < 0) {
-      returning = false
+      if (manual) active = false
+      velocity = 0
       return yaw
     }
-    if (!moving && !returning) return yaw
-
-    const target = heading + Math.PI
-    const next = smoothAngle(yaw, target, returning ? 6 : mix(.8, 2.2, forward), dt)
-    if (returning && Math.abs(Math.atan2(Math.sin(target - next), Math.cos(target - next))) < .01) returning = false
-    return next
+    if (!active) return yaw
+    const delta = heading + Math.PI - yaw
+    const angle = Math.atan2(Math.sin(delta), Math.cos(delta))
+    const rate = moving ? mix(.52, 1.3, forward) : 3.2
+    const limit = moving ? 1.1 : 2.15
+    const wanted = clamp(angle * rate, -limit, limit)
+    velocity = mix(velocity, wanted, 1 - Math.exp(-12 * dt))
+    if (!moving && Math.abs(angle) < .002 && Math.abs(velocity) < .012) {
+      active = false
+      velocity = 0
+      return yaw + angle
+    }
+    return yaw + velocity * dt
   }
 }

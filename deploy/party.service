@@ -8,6 +8,7 @@ DynamicUser=yes
 StateDirectory=party
 WorkingDirectory=/srv/party/current
 Environment=HOST=127.0.0.1 PORT=3041 NODE_ENV=production PARTY_STORAGE=/var/lib/party
+EnvironmentFile=-/srv/party/.env
 ExecStart=/usr/local/bin/bun --no-env-file server.ts
 Restart=on-failure
 RestartSec=2

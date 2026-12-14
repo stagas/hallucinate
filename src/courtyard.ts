@@ -117,9 +117,11 @@ export function loungeFloorAt(x: number, z: number, radius: number) {
     if (Math.abs(x - group.x) > reach || Math.abs(z - group.z) > reach) continue
     for (const b of group.furniture) {
       const dx = x - b.x, dz = z - b.z
-      if (Math.abs(dx * b.c - dz * b.s) < b.w + radius && Math.abs(dx * b.s + dz * b.c) < b.d + radius) {
-        top = Math.max(top, b.top)
-      }
+      // Match the swept circle in collideRoom, including the arc around each corner.
+      const u = Math.abs(dx * b.c - dz * b.s) - b.w, v = Math.abs(dx * b.s + dz * b.c) - b.d
+      if (u >= radius || v >= radius) continue
+      if (u > 0 && v > 0 && u * u + v * v >= radius * radius) continue
+      top = Math.max(top, b.top)
     }
   }
   return top

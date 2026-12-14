@@ -1,4 +1,5 @@
 import { createPlayer, spawnZ, updateDog } from './actors.ts'
+import { type AdminReply, decodePlayback, encodeAdminLogin, encodeNextVideo, S_ADMIN, S_PLAYBACK } from './admin-protocol.ts'
 import { onBuddhaLap } from './buddha.ts'
 import { resolvePlayerStyle } from './character-style.ts'
 import {
@@ -12,6 +13,7 @@ import {
   S_CHAT_HISTORY,
   S_NICKNAME
 } from './chat-protocol.ts'
+import type { PlaybackSchedule } from './club-playback.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from './door-protocol.ts'
 import { mix, smoothAngle } from './math.ts'
 import {
@@ -31,12 +33,18 @@ import {
   S_ROOM_STATE,
   S_SPAWN,
   sceneToProtocol,
-  type ServerMotionPacket
+  type ServerMotionPacket,
+  waterPacket
 } from './protocol.ts'
 import { anchors, createTreeSwing, nearestSwing } from './tree-swing.ts'
 import type { Player, Vec3 } from './types.ts'
+import { type Fixture, fixtures, stallAt } from './washroom.ts'
 
 type Events = {
+  admin: (reply?: AdminReply) => void
+  playback: (schedule: PlaybackSchedule) => void
+  rejoin: () => void
+  useWater: (fixture: Fixture, peer: Player) => void
   pushDoor: (index: number, angle: number) => void
   status: (online: number) => void
   message: (message: ChatMessage, history: boolean) => void
@@ -110,7 +118,8 @@ export function connect(local: Player, nickname: string, restored: boolean, even
     if (site) swings.find(ride => ride.site === site)!.receive(peer, x, y, z)
     else {
       // Snap across the solid base so the seat is occupied as soon as the packet arrives.
-      if (packet.seatedPose && onBuddhaLap(x, z) || peer.seated && onBuddhaLap(peer.position[0], peer.position[2])) {
+      const [px, , pz] = peer.position
+      if (packet.seatedPose && (onBuddhaLap(x, z) || stallAt(x, z)) || peer.seated && (onBuddhaLap(px, pz) || stallAt(px, pz))) {
         peer.position[0] = x
         peer.position[1] = y
         peer.position[2] = z
@@ -136,6 +145,15 @@ export function connect(local: Player, nickname: string, restored: boolean, even
       const view = new DataView(event.data)
       const type = view.getUint8(0)
       switch (type) {
+        case S_ADMIN:
+          return events.admin(view.getUint8(1) as AdminReply)
+        case S_PLAYBACK:
+          return events.playback(decodePlayback(view))
+        case waterPacket: {
+          const peer = peers.get(view.getUint16(2))
+          if (peer) events.useWater(fixtures[view.getUint8(1)], peer)
+          return
+        }
         case doorPacket: {
           const { index, angle } = decodeDoorPush(view)
           events.pushDoor(index, angle)
@@ -159,6 +177,7 @@ export function connect(local: Player, nickname: string, restored: boolean, even
               }
             }
           }
+          if (!firstJoin) events.rejoin()
           firstJoin = false
           break
         }
@@ -175,7 +194,7 @@ export function connect(local: Player, nickname: string, restored: boolean, even
         case S_LEAVE: {
           const id = decodeLeave(view)
           const peer = peers.get(id)
-          if (peer) for (const swing of swings) swing.release(peer)
+          if (peer) { for (const swing of swings) swing.release(peer) }
           peers.delete(id)
           names.delete(id)
           events.leave(id)
@@ -191,6 +210,7 @@ export function connect(local: Player, nickname: string, restored: boolean, even
       if (signal.aborted) return
       pushes.clear()
       self = 0
+      events.admin()
       for (const swing of swings) if (swing.rider) swing.release(swing.rider)
       peers.clear()
       names.clear()
@@ -211,11 +231,24 @@ export function connect(local: Player, nickname: string, restored: boolean, even
     peers,
     names,
     swings,
+    useWater(index: number) {
+      if (self && socket.readyState === WebSocket.OPEN) socket.send(new Uint8Array([waterPacket, index]))
+    },
     pushDoor(index: number, angle: number) {
       if (self) pushes.set(index, angle)
     },
     get self() {
       return self
+    },
+    login(password: string) {
+      if (!self || socket.readyState !== WebSocket.OPEN) return false
+      socket.send(encodeAdminLogin(password))
+      return true
+    },
+    nextVideo(videoId: string) {
+      if (!self || socket.readyState !== WebSocket.OPEN) return false
+      socket.send(encodeNextVideo(videoId))
+      return true
     },
     rename(value: string) {
       if (value === nickname) return

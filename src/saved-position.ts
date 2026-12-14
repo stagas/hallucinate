@@ -4,6 +4,7 @@ import { yardSeats } from './courtyard.ts'
 import { nearestSwing } from './tree-swing.ts'
 import type { Player } from './types.ts'
 import { floorAt, seats, walkable } from './venue.ts'
+import { stallAt } from './washroom.ts'
 
 const key = 'party-position'
 
@@ -35,8 +36,9 @@ export function trackPosition(player: Player, signal: AbortSignal, readView: () 
   function save() {
     // Rejoin beside shared seats without displacing another guest.
     const [px, , pz] = player.position
-    const beside = player.seatPose === 'swing' ? nearestSwing(px, pz).beside
-      : player.seated && onBuddhaLap(px, pz) ? buddha.beside : undefined
+    let beside
+    if (player.seatPose === 'swing') beside = nearestSwing(px, pz).beside
+    else if (player.seated) beside = onBuddhaLap(px, pz) ? buddha.beside : stallAt(px, pz)?.beside
     const x = beside?.x ?? player.position[0]
     const z = beside?.z ?? player.position[2]
     const data = JSON.stringify({ x, z, turn: player.turn, seated: !!player.seated && !beside, view: readView() })

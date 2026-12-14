@@ -11,8 +11,9 @@ import { angleToProtocol, encodeClientMotion, protocolVersion, sceneToProtocol }
 
 const openAir = process.env.STAGE === 'open-air'
 const store = mkdtempSync(join(tmpdir(), 'party-browser-'))
+const adminPassword = 'party test password'
 const server = Bun.spawn([process.execPath, '--no-env-file', 'server.ts'], {
-  env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PARTY_STORAGE: store },
+  env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PARTY_STORAGE: store, ADMIN_PASSWORD: adminPassword },
   stdout: 'pipe',
   stderr: 'inherit'
 })
@@ -100,6 +101,22 @@ try {
   const desktop = await enter(false)
   const phone = await enter(true)
   for (const page of [desktop, phone]) await page.getByText('2 online').waitFor()
+  await desktop.keyboard.press('Backquote')
+  const admin = desktop.locator('#admin')
+  const password = admin.getByLabel('Password')
+  await password.waitFor()
+  assert.ok(await password.evaluate(input => document.activeElement === input))
+  await desktop.keyboard.type('wrong')
+  await desktop.keyboard.press('Enter')
+  await admin.getByText(/Incorrect password/).waitFor()
+  await desktop.keyboard.type(adminPassword)
+  await desktop.keyboard.press('Enter')
+  await admin.getByText(openAir ? 'Open-air stage' : 'Main hall').waitFor()
+  await snapshot(desktop, 'admin')
+  await admin.getByRole('button', { name: 'Next video' }).click()
+  await admin.getByText(/Video blacklisted/).waitFor()
+  await desktop.keyboard.press('Escape')
+  await admin.waitFor({ state: 'hidden' })
   await phone.locator('#mobile-joystick').waitFor()
   await phone.locator('#help').tap()
   const economy = phone.getByLabel('Adaptive Economy')

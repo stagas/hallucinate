@@ -1,8 +1,8 @@
 import { createPlayer, partyDancers, spawnZ } from './actors.ts'
+import { createAdmin } from './admin.ts'
 import { createAvatarDesigner } from './avatar-designer.ts'
-import { createClubVideo } from './berghain-video.ts'
+import { createClubVideo, outsideMusic } from './berghain-video.ts'
 import { doorX, hall } from './berghain.ts'
-import { onBuddhaLap } from './buddha.ts'
 import { boundsInFrustum } from './camera-matrix.ts'
 import { characterSoleHeight } from './character-data.ts'
 import { readAvatarSettings, resolvePlayerStyle, saveAvatarSettings } from './character-style.ts'
@@ -13,6 +13,7 @@ import { createControls } from './controls.ts'
 import { staffForBars, updateStaff } from './crowd-motion.ts'
 import { danceCount } from './dance-assets.ts'
 import { sweepBuilding } from './entrance-camera.ts'
+import { createInteractionPrompt } from './interaction-prompt.ts'
 import { connect } from './multiplayer.ts'
 import { openAirScreen, stageLocal } from './open-air.ts'
 import { chooseProfile } from './profile-setup.ts'
@@ -62,8 +63,9 @@ export async function start() {
     setupVideo?.close()
     throw error
   })
-  const hud = element('hud'), online = element('online'), prompt = element('prompt')
+  const hud = element('hud'), online = element('online')
   const settings = element<HTMLDialogElement>('settings')
+  const adminDialog = element<HTMLDialogElement>('admin')
   const pause = element<HTMLDialogElement>('pause')
   const reduced = element<HTMLInputElement>('reduced')
   const fps = element('fps'), counter = element<HTMLInputElement>('counter')
@@ -224,8 +226,17 @@ export async function start() {
   let lastEmoji: ChatMessage | undefined
   let messageCount = 0
   const network = connect(player, nickname, !!restored, {
+    admin(reply) {
+      admin.receive(reply)
+    },
+    playback: video.receive,
+    rejoin: video.refresh,
     pushDoor(index, angle) {
-      controls.hinges.receivePush(index, angle, player.position)
+      if (index < 2) controls.hinges.receivePush(index, angle, player.position)
+      else controls.stallDoors.receive(index - 2, angle)
+    },
+    useWater(fixture, peer) {
+      controls.restroom.start(fixture, peer)
     },
     status(count) {
       online.textContent = count ? count + ' online' : 'Reconnecting…'
@@ -266,6 +277,7 @@ export async function start() {
       }
     }
   }, signal)
+  const admin = createAdmin(adminDialog, network, video.currentVideo)
   message.onkeydown = event => {
     if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
     event.preventDefault()
@@ -300,13 +312,13 @@ export async function start() {
   element('next').onclick = next
   element('previous').onclick = () => select(dance <= 1 ? danceCount : dance - 1)
   danceButton.onclick = () => select(dance ? 0 : lastDance)
-  for (let i = 2; i <= 8; i++) renderer.dances.load(i)
   const controls = createControls(
     canvas,
     player,
     crowd,
     {
       ...network,
+      muted: video.muted,
       chat(text) {
         if (named) return network.chat(text)
         showChat(true)
@@ -315,11 +327,12 @@ export async function start() {
     },
     element('player-controls'),
     element('destination-controls'),
-    () => !pause.open && !settings.open && !designer.active && document.activeElement !== message && document.activeElement !== chatName,
+    () => !pause.open && !settings.open && !adminDialog.open && !designer.active && document.activeElement !== message && document.activeElement !== chatName,
     next,
     signal,
     restored?.view
   )
+  const updatePrompt = createInteractionPrompt(element<HTMLButtonElement>('prompt'), controls.interact)
   const savePosition = trackPosition(player, signal, controls.readView)
   renderer.portrait(portrait, player)
   const savedMotion = localStorage.getItem('party-reduced')
@@ -340,6 +353,7 @@ export async function start() {
     if (!pause.open) return
     pause.close()
     video.setPaused(false)
+    controls.restroom.pause(false)
     last = performance.now()
     sampled = frames = smoothFrames = 0
     animation = requestAnimationFrame(frame)
@@ -352,6 +366,14 @@ export async function start() {
   }
   window.addEventListener('keydown', event => {
     if (settings.open || designer.active || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+    const backtick = event.key === '`' || event.code === 'Backquote' && !event.shiftKey
+    if (adminDialog.open) {
+      if (backtick && !(event.target instanceof HTMLInputElement)) {
+        event.preventDefault()
+        adminDialog.close()
+      }
+      return
+    }
     if (event.key === 'Escape' && !pause.open) showChat(false)
     if (event.target === message || event.target === chatName) return
     if (event.code === 'KeyP') {
@@ -360,10 +382,18 @@ export async function start() {
       controls.reset()
       cancelAnimationFrame(animation)
       video.setPaused(true)
+      controls.restroom.pause(true)
       pause.showModal()
       return
     }
     if (pause.open) return
+    if (backtick) {
+      event.preventDefault()
+      controls.reset()
+      showChat(false)
+      admin.show(outsideMusic(player.position))
+      return
+    }
     if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault()
       showChat(true)
@@ -420,13 +450,7 @@ export async function start() {
       if (fps.textContent !== label) fps.textContent = label
     }
     savePosition(stamp)
-    if (prompt.hidden === !!action) prompt.hidden = !action
-    if (action && prompt.textContent !== action) {
-      prompt.textContent = action
-      prompt.toggleAttribute('data-riding', player.seatPose === 'swing')
-      prompt.toggleAttribute('data-seated', player.position[2] > 0 && !!player.seated && player.seatPose !== 'swing')
-      prompt.toggleAttribute('data-lap', !!player.seated && onBuddhaLap(player.position[0], player.position[2]))
-    }
+    updatePrompt(action, controls.mobile.visible)
     network.update(stamp, dt)
     const opening = controls.hinges.opening(hall)
     const openAir = video.update(player.position)
@@ -459,12 +483,15 @@ export async function start() {
         entranceInView ? controls.hinges.turns() : undefined,
         outside,
         throughDoor,
-        network.swings
+        network.swings,
+        controls.stallDoors,
+        controls.restroom.water
       )
       bubbles.update(matrix, stamp, w, h, network.self, player, '', true, network.peers, network.names, ({ position: [x, y, z] }) => {
         if (!outside && z < -3 && eye[2] < -3 && indoors(x, z)) return true
         const head: [number, number, number] = [x, y + 1.6, z]
         return sweepBuilding(eye, head, 0) === 1 && controls.hinges.sweepLeaves(eye, head, .01) === 1
+          && controls.stallDoors.sweep(eye, head, .01) === 1
       })
       overlay.paint(w, h, economy.checked ? Math.min(devicePixelRatio, 2) : devicePixelRatio)
     }

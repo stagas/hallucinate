@@ -4,6 +4,7 @@ import { entranceLounge, kiosk, type Lounge, rugHalf, stageLounge, treeLounge } 
 import { mix, smoothstep } from './math.ts'
 import { danceCenter, danceFan, deckFront, stageDistanceSq, stageLocal } from './open-air.ts'
 import { anchors } from './tree-swing.ts'
+import { washroom } from './washroom.ts'
 import { bonfire } from './yard-obstacles.ts'
 
 type Knot = [x: number, z: number, radius: number, wear?: number]
@@ -77,6 +78,13 @@ export function footpathMap(width: number, height: number, scale: number) {
     barBend, [bar, kiosk.z, 2.2])
   path([-4.4, 13, 1.45, .8], [-7.2, 13.9, 1.25, .75], opening(entranceLounge))
   path(barBend, [-14.4, 30, 1.5, .82], [-9.7, 31.7, 1.6, .72], [cx - 6, cz + 1, 3.7, .25])
+
+  // The two paths meet on the lawn just before the washroom porch.
+  const approach: Knot = [washroom.x + 2.2, washroom.z + 7.8, 1.65, .86]
+  path(fork, [-6, 3.6, 1.8, .83], [-16, 5, 1.5, .76], [-27, 3.2, 1.7, .8],
+    [-37, 2.6, 1.58, .77], approach, [washroom.x, washroom.z + washroom.depth, 1.84])
+  path([bar, kiosk.z - 3.8, 1.7, .62], [-23, 18.2, 1.52, .68], [-31, 14.8, 1.39, .66],
+    [-39, 9.5, 1.47, .76], approach)
 
   // The upper and lower trails skirt the tree roots, passing one swing each.
   const [far, near] = anchors
