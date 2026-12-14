@@ -225,7 +225,7 @@ export async function start() {
   element('close-chat').onclick = () => showChat(false)
   let lastEmoji: ChatMessage | undefined
   let messageCount = 0
-  const network = connect(player, nickname, !!restored, {
+  const network = connect(player, nickname, crowd, !!restored, {
     admin(reply) {
       admin.receive(reply)
     },
@@ -484,6 +484,7 @@ export async function start() {
         outside,
         throughDoor,
         network.swings,
+        network.balls,
         controls.stallDoors,
         controls.restroom.water
       )

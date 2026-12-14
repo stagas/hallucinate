@@ -87,6 +87,7 @@ export type PlayerStyle = {
 }
 
 export type ResolvedPlayerStyle = {
+  swimwear?: boolean
   topMode: TopMode
   bottomMode: BottomMode
   bottomCut?: BottomCut

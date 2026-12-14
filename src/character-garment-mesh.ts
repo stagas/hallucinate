@@ -1562,6 +1562,10 @@ function cutGarment(p: Pattern, part: GarmentPart, s: ResolvedPlayerStyle, side:
       break
     }
     case 'shoe': {
+      if (s.swimwear) {
+        loft([[-.09, .89, 1.25, 0, -.125], [.29, .96, 1.12, 0, -.06], [.79, 1, .74, 0, .13], [1, .88, .6, 0, .2]], skin)
+        break
+      }
       const upper = { color: s.shoe }
       if (s.footwearIndex === 2 || s.footwearIndex === 3) {
         const loafer = s.footwearIndex === 3
@@ -1720,7 +1724,7 @@ function cutGarment(p: Pattern, part: GarmentPart, s: ResolvedPlayerStyle, side:
           fullLeg ? knee : fittedBodyRing(body, hem, cargo ? 0.53 : 0.29, cargo ? 0.44 : 0.24)
         ],
         pants,
-        { open: fullLeg && !preview ? 'end' : undefined }
+        { open: fullLeg && !preview ? 'end' : undefined, bands: s.swimwear ? [pants, pants, { color: s.shirt }] : undefined }
       )
       if (cargo) {
         loft([[0.83, 0.53, 0.38, side * 0.47, 0.62], [0.53, 0.64, 0.43, side * 0.47, 0.65], [0.34, 0.67, 0.39, side * 0.47, 0.66]], {

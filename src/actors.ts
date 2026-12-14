@@ -118,7 +118,7 @@ export function createCrowd(openAir = false) {
   return actors
 }
 
-// Each session owns its dancers, including any nudges after spawning.
+// Stable indices let the room share just the dancers moved from these spots.
 export function partyDancers() {
   const guests = [...createCrowd(), ...createCrowd(true)]
   const spawn = dancerSpawner(guests, seededRandom(3107))

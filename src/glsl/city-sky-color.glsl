@@ -2,7 +2,11 @@ uniform float sunRadius;
 uniform float moonRadius;
 uniform float cityNight;
 #include "sky-view.glsl"
-#include "ground-horizon.glsl"
+uniform vec3 sunDirection;
+uniform vec3 moonDirection;
+const vec2 seasonWeather = vec2(0.);
+#include "sky-colors.glsl"
+#include "sea-horizon.glsl"
 #include "clouds.glsl"
 
 float discMask(float distance, float radius) {
@@ -74,11 +78,16 @@ void drawSky() {
   vec3 view = skyViewPlane(screen);
   vec3 ray = normalize(view);
   // Measure on the plane through the moon to keep its disc round on wide screens.
+  // discMask uses fwidth, so neighbouring pixels must participate on both sides of the horizon.
   float moonDepth = max(0.0, dot(moonDirection, skyForward));
   float moonDistance = length(view * moonDepth - moonDirection);
   float moonDisc = discMask(moonDistance, moonRadius);
-  vec3 color = groundHorizon(ray, skyGradient(ray) + cityHorizonGlow(ray.y, cityNight));
+  if (ray.y <= 0.) {
+    pixel = vec4(seaHorizon(ray),1.);
+    return;
+  }
+  vec3 color = skyGradient(ray) + cityHorizonGlow(ray.y, cityNight);
   // Let scene geometry occlude the sun and moon instead of clipping them at eye level.
-  if (ray.y > 0.) color = skyRadiance(ray, color, moonDistance, moonDisc);
+  color = skyRadiance(ray, color, moonDistance, moonDisc);
   pixel = vec4(color, 1.0);
 }

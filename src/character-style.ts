@@ -702,3 +702,31 @@ export function resolvePlayerStyle(style: PlayerStyle): ResolvedPlayerStyle {
   resolvedStyles.set(key, resolved)
   return resolved
 }
+
+const beachLooks = new WeakMap<PlayerStyle, { style: PlayerStyle; resolvedStyle: ResolvedPlayerStyle }>()
+
+// Reuse the outfit's actual fabric colours, including both colours on the
+// trunks. Cache separately so the original garment meshes stay untouched.
+export function swimwearFor(outfit: PlayerStyle) {
+  const cached = beachLooks.get(outfit)
+  if (cached) return cached
+  const original = resolvePlayerStyle(outfit)
+  const style = {
+    ...outfit,
+    accessoryIndex: outfit.accessoryIndex & (accessories.Glasses | accessories.Earrings),
+    footwearIndex: 0, sockIndex: 0, hoodIndex: 0, headphoneIndex: 0, hatIndex: 0,
+    necklaceLengthIndex: 0, patternIndex: 0, frontLogoIndex: 0, backLogoIndex: 0, untuckedIndex: 0
+  }
+  const resolvedStyle: ResolvedPlayerStyle = {
+    ...resolvePlayerStyle(style),
+    swimwear: true,
+    topMode: original.female ? 'bikini' : 'skin',
+    bottomMode: 'pants',
+    bottomCut: original.female ? 'briefs' : undefined,
+    pantsLength: 'very-short',
+    shoe: original.skin
+  }
+  const look = { style, resolvedStyle }
+  beachLooks.set(outfit, look)
+  return look
+}

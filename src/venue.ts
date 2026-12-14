@@ -13,6 +13,7 @@ import {
 } from './berghain.ts'
 import { loungeFloorAt, yardSolids } from './courtyard.ts'
 import { addBox, addDisc, addQuad, addTriangle } from './geometry.ts'
+import { islandDistanceSq, islandFloor, worldLimit } from './island.ts'
 import { stageFloorAt } from './open-air.ts'
 import type { Vec3, Vertex } from './types.ts'
 import { inWashroom, washroomSolids } from './washroom.ts'
@@ -155,6 +156,8 @@ export function sceneSolids(x: number, z: number) {
 }
 
 export function floorAt(x: number, z: number, radius = 0) {
+  const terrain = islandFloor(x, z)
+  if (terrain < 0) return terrain
   let top = stageFloorAt(x, z, radius)
   if (z > 1) top = Math.max(top, loungeFloorAt(x, z, radius))
   for (const solid of sceneSolids(x, z)) {
@@ -169,13 +172,13 @@ export function inside(x: number, z: number, pad = 0.4) {
 }
 
 // Inside stays hall-only for the crowd. Players can cross the sill or walk around the entire building.
-export const worldLimit = 2048
+export { worldLimit }
 export function indoors(x: number, z: number) {
   return Math.abs(x) < half && z > -depth && z < 0
 }
 
 export function walkable(x: number, z: number) {
-  if (Math.max(Math.abs(x), Math.abs(z)) > worldLimit || stageFloorAt(x, z, .1) > 2) return false
+  if (islandDistanceSq(x, z) > worldLimit ** 2 + 1e-8 || stageFloorAt(x, z, .1) > 2) return false
   for (const prop of roundProps) if (nearProp(prop, x, z, .1)) return false
   if (z > 1 && floorAt(x, z) > 3) return false
   if (Math.abs(x - door) < jamb - .4 && Math.abs(z) < .8) return true

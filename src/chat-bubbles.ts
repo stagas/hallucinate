@@ -2,11 +2,12 @@ import { characterHeight } from './character-data.ts'
 import { characterAges } from './character-style.ts'
 import type { ChatMessage } from './chat-protocol.ts'
 import { emojiReactionFromMessage } from './chat-reactions.ts'
+import { wadingDepth } from './island.ts'
 import { swing } from './tree-swing.ts'
 import type { Player } from './types.ts'
 import { type WorldOverlay, type WorldOverlayItem } from './world-overlay.ts'
 
-type Avatar = Pick<Player, 'position' | 'style' | 'seatPose'>
+type Avatar = Pick<Player, 'position' | 'style' | 'seatPose' | 'mode'>
 type BubbleMessage = ChatMessage & { reaction?: true }
 
 type Projection = { epoch: number; x: number; y: number; z: number; keepInView: boolean; visible: boolean; point: { left: number; top: number } }
@@ -176,7 +177,8 @@ export function createChatBubbles(overlay: WorldOverlay) {
     // A rider's head follows a shorter arc than the plank.
     const lift = avatar.seatPose === 'swing' ? 1.16 * characterAges[age].size / swing.length : 0
     const x = px + (swing.x - px) * lift, z = pz + (swing.z - pz) * lift
-    const offset = avatar.seatPose === 'bench' || avatar.seatPose === 'chair' ? 1.22 * characterAges[age].size : headOffsets[age]
+    const offset = avatar.mode === 'swimMove' ? wadingDepth + .56 : avatar.mode === 'swimStand' ? wadingDepth + .84
+      : avatar.seatPose === 'bench' || avatar.seatPose === 'chair' ? 1.22 * characterAges[age].size : headOffsets[age]
     const y = py + (lift ? (swing.pivot - py) * lift : offset)
     const projection = bubble.projection
     if (

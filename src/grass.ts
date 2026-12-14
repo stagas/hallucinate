@@ -2,6 +2,7 @@ import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import fragment from './glsl/grass.frag'
 import vertex from './glsl/grass.vert'
 import type { buildGrassField } from './grass-field.ts'
+import { beachRadius, islandDistanceSq, islandZ } from './island.ts'
 import { seededRandom } from './math.ts'
 import { stageFrame } from './open-air.ts'
 import type { Vec3 } from './types.ts'
@@ -49,6 +50,7 @@ export function visiblePatches(camera: CameraMatrix, eye: Vec3, reach: number, o
     for (let u = Math.floor((x - reach) / patchSize) * patchSize; u < x + reach; u += patchSize) {
       const dx = Math.max(0, u - x, x - u - patchSize)
       if (dx * dx + dz * dz >= range) continue
+      if (islandDistanceSq(u + patchSize / 2, v + patchSize / 2) > (beachRadius + patchSize) ** 2) continue
       if (!boundsInFrustum(camera.frustum, u - .8, 0, v - .8, u + patchSize + .8, .5, v + patchSize + .8)) continue
       offsets[count++] = u
       offsets[count++] = v
@@ -57,7 +59,7 @@ export function visiblePatches(camera: CameraMatrix, eye: Vec3, reach: number, o
   return count / 2
 }
 
-export async function createGrass(gl: WebGL2RenderingContext, sky: WebGLProgram, signal: AbortSignal) {
+export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgram, signal: AbortSignal) {
   const worker = new Worker(new URL('./grass-worker.ts', import.meta.url), { type: 'module' })
   const field = new Promise<ReturnType<typeof buildGrassField>>((resolve, reject) => {
     worker.onmessage = event => resolve(event.data)
@@ -68,6 +70,7 @@ export async function createGrass(gl: WebGL2RenderingContext, sky: WebGLProgram,
   const u = (name: string) => programUniformLocation(gl, program, name)
   gl.useProgram(program)
   gl.uniform1f(u('patchSize'), patchSize)
+  gl.uniform2f(u('lawn'), islandZ, beachRadius)
   const batches = grassLayers.map(({ cells, reach }) => {
     const vao = gl.createVertexArray()
     gl.bindVertexArray(vao)
@@ -89,7 +92,7 @@ export async function createGrass(gl: WebGL2RenderingContext, sky: WebGLProgram,
   })
   gl.bindVertexArray(null)
   const { tile, size, map, width, height, texelsPerMeter } = await field
-  for (const shader of [sky, program]) {
+  for (const shader of [ground, program]) {
     gl.useProgram(shader)
     const location = (name: string) => programUniformLocation(gl, shader, name)
     gl.uniform1i(location('meadow'), 1)

@@ -6,10 +6,13 @@ import { join } from 'node:path'
 import playlist from '../server/berghain-playlist.json'
 import { createCrowd, indoorDancerCount, partyDancers, spawnZ } from '../src/actors.ts'
 import { adminReply, decodePlayback, encodeAdminLogin, encodeNextVideo, S_ADMIN, S_PLAYBACK } from '../src/admin-protocol.ts'
+import { createLocalBalls } from '../src/local-balls.ts'
+import { ballPacket, ballRadius, ballStarts } from '../src/beach-balls.ts'
 import { barCenters, barTiles, drinks, pickDrink, tileZ } from '../src/bars.ts'
 import { hall } from '../src/berghain.ts'
 import { readBinaryResponse } from '../src/binary-response.ts'
 import { buddha } from '../src/buddha.ts'
+import { characterSoleHeight } from '../src/character-data.ts'
 import { accessories, characterAgeIndex, normalizePlayerStyle, streetLooks, validatePlayerStyle } from '../src/character-style.ts'
 import { C_CHAT, C_NICKNAME, decodeChatMessage, decodeNickname, encodeClientChat, S_CHAT, S_CHAT_HISTORY, S_NICKNAME } from '../src/chat-protocol.ts'
 import { berghainPlaybackRoute, type ClubPlayback } from '../src/club-playback.ts'
@@ -17,6 +20,7 @@ import { crowdContact, staffForBars } from '../src/crowd-motion.ts'
 import { danceCount, danceFormat } from '../src/dance-assets.ts'
 import { createDancerBatch } from '../src/dancer-batch.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from '../src/door-protocol.ts'
+import { islandZ, seaLevel, wadingDepth } from '../src/island.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import {
   decodeLeave,
@@ -36,6 +40,7 @@ import {
 import { anchors, swing } from '../src/tree-swing.ts'
 import { floorAt, inside, orbitDistance, screen, seats, stageFront, stageTop, worldLimit } from '../src/venue.ts'
 import { stalls, taps } from '../src/washroom.ts'
+import { ballRepair, createSharedCrowd, crowdBit, crowdHash, crowdPacket, crowdSnapshot, encodeNudges, repairRequest } from '../src/world-sync.ts'
 
 const storage = mkdtempSync(join(tmpdir(), 'party-test-'))
 let server: Bun.Subprocess, url: URL
@@ -88,7 +93,7 @@ async function joinRoom(name: string) {
     throw new Error('No packet ' + type + ' for ' + name)
   }
   const state = decodeRoomState(await take(S_ROOM_STATE))
-  return { socket, state, take }
+  return { socket, state, take, hasBall: () => inbox.some(packet => packet.getUint8(0) === ballPacket) }
 }
 
 async function schedule() {
@@ -96,6 +101,68 @@ async function schedule() {
   expect(response.status).toBe(200)
   return await response.json() as ClubPlayback
 }
+
+test('only the peer receives the contact and neither socket receives flight updates', async () => {
+  const player = await joinRoom('Player'), peer = await joinRoom('Spectator')
+  try {
+    const local = createLocalBalls(), remote = createLocalBalls()
+    local.receive(await player.take(ballPacket))
+    remote.receive(await peer.take(ballPacket))
+    const [x, z] = ballStarts[0]
+    player.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(x), y: sceneToProtocol(z - 1), moving: true }))
+    player.socket.send(local.update(.02, [x, .08, z - 1])!)
+    remote.receive(await peer.take(ballPacket))
+    remote.update(.02)
+    expect(remote.balls[0].position).toEqual(local.balls[0].position)
+    await Bun.sleep(200)
+    expect(player.hasBall()).toBe(false)
+    expect(peer.hasBall()).toBe(false)
+    const late = await joinRoom('Late')
+    try {
+      const view = createLocalBalls()
+      view.receive(await late.take(ballPacket))
+      expect(view.balls[0].position[1]).toBeGreaterThan(ballRadius)
+    } finally {
+      late.socket.close()
+    }
+  } finally {
+    player.socket.close()
+    peer.socket.close()
+  }
+})
+
+test('an airborne ball resumes after the last player disconnects and the server restarts', async () => {
+  const guest = await joinRoom('Volley')
+  const view = createLocalBalls()
+  view.receive(await guest.take(ballPacket))
+  const [x, z] = ballStarts[1]
+  guest.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(x), y: sceneToProtocol(z - 1), moving: true }))
+  guest.socket.send(view.update(.02, [x, .08, z - 1])!)
+  await Bun.sleep(200)
+  const closed = new Promise<void>(resolve => guest.socket.onclose = () => resolve())
+  guest.socket.close()
+  await closed
+  await stop()
+  const db = new Database(join(storage, 'beach-balls.sqlite'), { readonly: true })
+  const saved = db.query<{ z: number }, []>('SELECT z FROM balls WHERE id = 1').get()!
+  db.close()
+  expect(saved.z).toBeGreaterThan(z)
+  await start()
+  const returning = await joinRoom('Volley')
+  try {
+    const restored = createLocalBalls()
+    restored.receive(await returning.take(ballPacket))
+    const ball = restored.balls[1]
+    expect(ball.position[2]).toBe(saved.z)
+    expect(ball.position[1]).toBeGreaterThan(ballRadius)
+    restored.update(.1)
+    expect(ball.position[2]).toBeGreaterThan(saved.z)
+    for (let i = 0; i < 300; i++) restored.update(.05)
+    expect(ball.active).toBe(false)
+  } finally {
+    returning.socket.close()
+  }
+})
 
 test('peers receive joins, changed outfits, motion, jump, seating, chat and departures', async () => {
   const a = await joinRoom('Alpha')
@@ -300,6 +367,32 @@ test('a guest can move outside and nearby pushes reach current and arriving gues
   }
 })
 
+test('peers receive negative swim heights and the server enforces the circular limit even on a diagonal', async () => {
+  const guest = await joinRoom('Swimmer')
+  const observer = await joinRoom('Observer')
+  try {
+    const swim = (radius: number) => {
+      const d = radius * Math.SQRT1_2
+      guest.socket.send(encodeClientMotion({
+        ...motion, x: sceneToProtocol(d), y: sceneToProtocol(islandZ + d),
+        height: sceneToProtocol(seaLevel - wadingDepth + characterSoleHeight), moving: true, idleClipIndex: 0
+      }))
+    }
+    swim(worldLimit)
+    const received = decodeServerMotion(await observer.take(S_MOTION))
+    expect(received.height).toBe(sceneToProtocol(seaLevel - wadingDepth + characterSoleHeight))
+    expect(received.moving).toBeTrue()
+    const closed = new Promise<number>(resolve => {
+      guest.socket.onclose = event => resolve(event.code)
+    })
+    swim(worldLimit + .1)
+    expect(await closed).toBe(1008)
+  } finally {
+    guest.socket.close()
+    observer.socket.close()
+  }
+})
+
 test('rejects unknown origins, incompatible clients and movement beyond the world bounds', async () => {
   expect((await fetch(new URL('/ws', url), { headers: { origin: 'null' } })).status).toBe(403)
   expect((await fetch(new URL('/ws?protocol=0', url))).status).toBe(426)
@@ -417,9 +510,52 @@ test('both indoor bars offer the same 24 drinks from nearby shelf hits', () => {
   }
 })
 
+test('nudges reach peers, rejoining guests and only the client requesting a repair', async () => {
+  const a = await joinRoom('Mover'), b = await joinRoom('Observer')
+  const actors = partyDancers(), others = partyDancers()
+  const mover = createSharedCrowd(actors), observer = createSharedCrowd(others)
+  try {
+    mover.receive(await a.take(crowdSnapshot))
+    observer.receive(await b.take(crowdSnapshot))
+    await b.take(ballPacket)
+    for (const index of [0, indoorDancerCount, actors.length - 1]) {
+      const [x, y, z] = actors[index].position
+      a.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(x), y: sceneToProtocol(z + .59), height: sceneToProtocol(y) }))
+      mover.set(index, x + .04, z - .04)
+      a.socket.send(encodeNudges(actors, new Set([index])))
+      observer.receive(await b.take(crowdPacket))
+      expect(others[index].position).toEqual(actors[index].position)
+    }
+    const late = await joinRoom('Rejoining')
+    try {
+      const snapshot = await late.take(crowdSnapshot)
+      expect(snapshot.byteLength).toBe(1 + 3 * 18)
+      const guests = partyDancers()
+      createSharedCrowd(guests).receive(snapshot)
+      expect(crowdHash(guests)).toBe(crowdHash(actors))
+    } finally {
+      late.socket.close()
+    }
+    observer.set(3, 0, -30)
+    expect(crowdHash(others)).not.toBe(crowdHash(actors))
+    b.socket.send(new Uint8Array([repairRequest, crowdBit | 4]))
+    observer.receive(await b.take(crowdSnapshot))
+    expect(crowdHash(others)).toBe(crowdHash(actors))
+    expect((await b.take(ballRepair)).getUint8(1)).toBe(4)
+    // A remote attempt to move the first dancer is corrected at its source.
+    mover.set(0, 0, -10)
+    a.socket.send(encodeNudges(actors, new Set([0])))
+    mover.receive(await a.take(crowdPacket))
+    expect(actors[0].position).toEqual(others[0].position)
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})
+
 for (const first of [0, indoorDancerCount]) {
   const area = first ? 'outdoor' : 'indoor'
-  test(area + ' dancers yield sideways only in the session that nudged them', () => {
+  test(area + ' dancers yield immediately before the nudge reaches other sessions', () => {
     const dancers = partyDancers(), actor = dancers[first]
     const other = partyDancers()[first]
     expect(other.position).toEqual(actor.position)

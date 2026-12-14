@@ -1,6 +1,8 @@
 import type { createAvatarDesigner } from './avatar-designer.ts'
 import { avatarBackdropFragment, avatarThumbnailScene, createAvatarStudio, fitAvatarThumbnail } from './avatar-studio.ts'
 import { drinks, menuArtwork, tileSize } from './bars.ts'
+import { createBallRenderer } from './beach-ball-render.ts'
+import type { VisibleBall } from './beach-balls.ts'
 import { createBerghainDoors } from './berghain-doors.ts'
 import { createBerghainEffects } from './berghain-effects.ts'
 import { createClubFixtures } from './berghain-lighting.ts'
@@ -52,6 +54,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   const statue = createBuddha(gl, signal)
   const effects = createBerghainEffects(gl)
   const landscape = createExterior(gl, effects.texture, signal)
+  const drawBalls = createBallRenderer(gl)
   const doors = createBerghainDoors(gl)
   const fixtures = createClubFixtures()
   const studio = createAvatarStudio(gl)
@@ -204,6 +207,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       outside: boolean,
       throughDoor: boolean,
       swings: readonly { angle: number }[],
+      balls: readonly VisibleBall[],
       stallDoors: ReturnType<typeof createStallDoors>,
       water: WaterRuns
     ) {
@@ -259,7 +263,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       if (outside || throughDoor) {
         if (!enclosed) {
           drawBuddha(camera)
-          exterior.ground(camera, eye, time, player.position)
+          drawBalls(camera, eye, balls)
+          exterior.ground(camera, eye, time, player.position, balls)
         }
         // One intensity sample per frame for the hearth, furniture, bodies and hair.
         fireLamp[2] = reduced ? 1 : 1 + .064 * Math.sin(time * 5.7) + .043 * Math.sin(time * 9.3 + .8 * Math.sin(time * 3.1))

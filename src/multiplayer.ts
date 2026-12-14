@@ -1,6 +1,8 @@
 import { createPlayer, spawnZ, updateDog } from './actors.ts'
 import { type AdminReply, decodePlayback, encodeAdminLogin, encodeNextVideo, S_ADMIN, S_PLAYBACK } from './admin-protocol.ts'
+import { ballPacket } from './beach-balls.ts'
 import { onBuddhaLap } from './buddha.ts'
+import { characterHeight } from './character-data.ts'
 import { resolvePlayerStyle } from './character-style.ts'
 import {
   C_CHAT,
@@ -15,6 +17,8 @@ import {
 } from './chat-protocol.ts'
 import type { PlaybackSchedule } from './club-playback.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from './door-protocol.ts'
+import { createLocalBalls } from './local-balls.ts'
+import { deepWater } from './island.ts'
 import { mix, smoothAngle } from './math.ts'
 import {
   angleToProtocol,
@@ -39,6 +43,7 @@ import {
 import { anchors, createTreeSwing, nearestSwing } from './tree-swing.ts'
 import type { Player, Vec3 } from './types.ts'
 import { type Fixture, fixtures, stallAt } from './washroom.ts'
+import { ballRepair, createSharedCrowd, crowdBit, crowdHash, crowdPacket, crowdSnapshot, encodeNudges, repairRequest, worldCheck } from './world-sync.ts'
 
 type Events = {
   admin: (reply?: AdminReply) => void
@@ -54,9 +59,13 @@ type Events = {
 type Peer = Player & { goal: Vec3; heading: number; moving: boolean; jump?: number }
 const motionInterval = 1000 / 15
 
-export function connect(local: Player, nickname: string, restored: boolean, events: Events, signal: AbortSignal) {
+export function connect(local: Player, nickname: string, crowd: Player[], restored: boolean, events: Events, signal: AbortSignal) {
   const peers = new Map<number, Peer>(), names = new Map<number, string>()
   const swings = anchors.map(createTreeSwing)
+  const shared = createSharedCrowd(crowd)
+  const beach = createLocalBalls(shared.world)
+  const pending = new Set<number>()
+  let lastNudge = -Infinity, repairCrowd = false
   const encode = createClientMotionEncoder()
   let socket: WebSocket, self = 0, delay = 500, next = 0
   let firstJoin = true
@@ -68,6 +77,11 @@ export function connect(local: Player, nickname: string, restored: boolean, even
   function send(stamp: number) {
     if (socket.readyState !== WebSocket.OPEN || stamp < next) return
     next = stamp + motionInterval
+    if (pending.size) {
+      socket.send(encodeNudges(crowd, pending))
+      pending.clear()
+      lastNudge = stamp
+    }
     for (const [index, angle] of pushes) socket.send(encodeDoorPush(index, angle))
     pushes.clear()
     const [x, y, z] = local.position
@@ -76,7 +90,7 @@ export function connect(local: Player, nickname: string, restored: boolean, even
       y: sceneToProtocol(z),
       height: sceneToProtocol(y),
       angle: angleToProtocol(local.turn),
-      moving: local.mode === 'run' || local.mode === 'walk',
+      moving: local.mode === 'run' || local.mode === 'walk' || local.mode === 'swimMove',
       jumpTime: local.mode === 'jump' ? local.modeTime : undefined,
       idleClipIndex: local.idleClipIndex,
       jetpackFlight: 'ground',
@@ -145,6 +159,18 @@ export function connect(local: Player, nickname: string, restored: boolean, even
       const view = new DataView(event.data)
       const type = view.getUint8(0)
       switch (type) {
+        case crowdPacket:
+        case crowdSnapshot:
+          shared.receive(view, pending)
+          return
+        case worldCheck:
+          // An unacknowledged local stride can briefly differ from the room.
+          repairCrowd = !pending.size && performance.now() - lastNudge > 500 && crowdHash(crowd) !== view.getUint32(1)
+          beach.checks.receive(view)
+          return
+        case ballRepair:
+        case ballPacket:
+          return beach.receive(view)
         case S_ADMIN:
           return events.admin(view.getUint8(1) as AdminReply)
         case S_PLAYBACK:
@@ -162,6 +188,7 @@ export function connect(local: Player, nickname: string, restored: boolean, even
         case S_ROOM_STATE: {
           const room = decodeRoomState(view)
           events.reset()
+          pending.clear()
           self = room.selfId
           delay = 500
           for (const other of room.players) apply(other)
@@ -209,6 +236,9 @@ export function connect(local: Player, nickname: string, restored: boolean, even
     socket.onclose = () => {
       if (signal.aborted) return
       pushes.clear()
+      pending.clear()
+      repairCrowd = false
+      beach.reset()
       self = 0
       events.admin()
       for (const swing of swings) if (swing.rider) swing.release(swing.rider)
@@ -231,6 +261,13 @@ export function connect(local: Player, nickname: string, restored: boolean, even
     peers,
     names,
     swings,
+    balls: beach.balls,
+    nudge(index: number) {
+      if (!crowd[index].crowdDancer) return
+      repairCrowd = false
+      shared.world.move(index)
+      if (self) pending.add(index)
+    },
     useWater(index: number) {
       if (self && socket.readyState === WebSocket.OPEN) socket.send(new Uint8Array([waterPacket, index]))
     },
@@ -261,7 +298,13 @@ export function connect(local: Player, nickname: string, restored: boolean, even
       return true
     },
     update(stamp: number, dt: number) {
+      const motion = beach.update(dt, local.position, local.seated ? 1.15 : characterHeight)
+      if (motion) next = 0
       send(stamp)
+      if (motion && socket.readyState === WebSocket.OPEN) socket.send(motion)
+      const repair = beach.checks.repair(dt * 60) | (repairCrowd && !pending.size ? crowdBit : 0)
+      repairCrowd = false
+      if (repair && self && socket.readyState === WebSocket.OPEN) socket.send(new Uint8Array([repairRequest, repair]))
       const blend = 1 - Math.exp(-19 * dt)
       for (const actor of peers.values()) {
         if (actor.seatPose === 'swing') {
@@ -276,8 +319,11 @@ export function connect(local: Player, nickname: string, restored: boolean, even
         p[2] += dz
         actor.distance = (actor.distance ?? 0) + Math.hypot(dx, dz)
         actor.turn = smoothAngle(actor.turn, actor.heading, 23, dt)
-        actor.motionBlend = mix(actor.motionBlend, Number(moving), blend)
-        actor.mode = actor.jump !== undefined ? 'jump' : moving ? 'run' : 'stand'
+        const swimming = actor.jump === undefined && deepWater(p[0], p[2])
+        actor.motionBlend = swimming ? 0 : mix(actor.motionBlend, Number(moving), blend)
+        actor.mode = actor.jump !== undefined ? 'jump'
+          : swimming ? (moving ? 'swimMove' : 'swimStand')
+          : moving ? 'run' : 'stand'
         actor.modeTime = actor.jump
         updateDog(actor)
       }

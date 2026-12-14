@@ -3,6 +3,7 @@ import { createDoorwayCamera } from './camera-doorway.ts'
 import { cameraBetween, cameraRadius, type CameraSweep } from './camera-flight.ts'
 import { roofHeight, wallDepth } from './club-facade.ts'
 import { kiosk, yardSolids } from './courtyard.ts'
+import { terrainReach } from './island.ts'
 import { stageBoxes, stageLocal } from './open-air.ts'
 import type { createSwingDoorPhysics } from './swing-doors.ts'
 import { doorwayZ, leafThickness, leafWidth } from './swing-doors.ts'
@@ -100,7 +101,7 @@ export function createEntranceCamera(hinges: ReturnType<typeof createSwingDoorPh
       if ((previousZ < 0) !== (z < 0) && Math.abs(x - doorX) < jamb) {
         door.start({ point: [x, Math.min(y, 1.6), 0], normal: [0, z < 0 ? -1 : 1], swing }, eye)
       }
-      const reach = inside ? orbitDistance(center, vx, vy, vz, zoom) : vy < 0 ? Math.min(zoom, (.18 - y) / vy) : zoom
+      const reach = inside ? orbitDistance(center, vx, vy, vz, zoom) : terrainReach(center, vx, vy, vz, zoom, .18)
       let wanted: Vec3 = [x + vx * reach, y + vy * reach, z + vz * reach]
       if (!inside) {
         let clear = sweepBuilding(center, wanted, .23)

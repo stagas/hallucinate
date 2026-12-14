@@ -1,5 +1,6 @@
 import { updateDog } from './actors.ts'
 import { pickDrink } from './bars.ts'
+import type { VisibleBall } from './beach-balls.ts'
 import { buddha, onBuddhaLap } from './buddha.ts'
 import { cameraInputBlend, createCameraFollow, filterCameraInput, isScenePointerTarget, setSceneMouseDragging } from './camera-input.ts'
 import { cameraRay, createCameraMatrix, updateCameraMatrix } from './camera-matrix.ts'
@@ -9,6 +10,7 @@ import { crowdContact } from './crowd-motion.ts'
 import { createEntranceCamera } from './entrance-camera.ts'
 import { bindKeyboardInput, createMovementFilter, isJumpHeld, readMoveInput } from './input.ts'
 import { prompts } from './interaction-prompt.ts'
+import { inSea, limitToIsland, terrainReach, wadingDepth } from './island.ts'
 import { clamp, mix, smoothAngle, smoothstep } from './math.ts'
 import { createMobileControls } from './mobile-controls.ts'
 import { danceCenter, openAirPlacement, openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
@@ -28,6 +30,8 @@ export function createControls(
   crowd: Player[],
   network: {
     peers: ReadonlyMap<number, Player>
+    balls: readonly VisibleBall[]
+    nudge: (index: number) => void
     swings: ReturnType<typeof createTreeSwing>[]
     useWater: (index: number) => void
     muted: () => boolean
@@ -59,12 +63,14 @@ export function createControls(
   let nudged = false
   const motion = createPlayerMotion(
     p,
-    crowdContact(crowd, () => {
+    crowdContact(crowd, index => {
       nudged = true
+      network.nudge(index)
     }),
     () => characterHeight * player.resolvedStyle.age.size,
     createSwingDoorPhysics(2, network.pushDoor),
-    createStallDoors(p, network.pushDoor)
+    createStallDoors(p, network.pushDoor),
+    network.balls
   )
   const restroom = createWashroomActions(player, network.peers, network.useWater, signal, network.muted)
   const entrance = createEntranceCamera(motion.hinges, p, eye, motion.stallDoors.sweep)
@@ -237,10 +243,10 @@ export function createControls(
       if (drink) {
         goal = undefined
         network.chat(drink)
-      } else if (ray[1] < -.025) {
-        const t = -eye[1] / ray[1]
-        const x = eye[0] + ray[0] * t, z = eye[2] + ray[2] * t
-        if (walkable(x, z)) goal = [x, z]
+      } else if (ray[1] < -.025 || eye[1] < 0) {
+        const t = terrainReach(eye, ...ray, 600)
+        const point = limitToIsland(eye[0] + ray[0] * t, eye[2] + ray[2] * t)
+        if (t < 600 && walkable(...point)) goal = point
       }
     }
     press = undefined
@@ -314,18 +320,21 @@ export function createControls(
       player.distance = (player.distance ?? 0) + distance
     }
     const airTime = motion.airTime
-    player.motionBlend = mix(player.motionBlend, Number(!!length), 1 - Math.exp(-19 * dt))
-    player.mode = airTime !== undefined ? 'jump' : moving ? walking ? 'walk' : 'run' : 'stand'
+    const swimming = motion.swimming
+    player.motionBlend = swimming ? 0 : mix(player.motionBlend, Number(!!length), 1 - Math.exp(-19 * dt))
+    player.mode = airTime !== undefined ? 'jump'
+      : swimming ? (p[0] !== x || p[2] !== z ? 'swimMove' : 'swimStand')
+      : moving ? walking ? 'walk' : 'run' : 'stand'
     player.modeTime = airTime
     const shot = !!stallAt(p[0], p[2]) || player.handWashTime !== undefined
     if (shot !== fixedShot) {
       if (!firstFrame) blend = { eye: [...eye], target: [...target], time: 0 }
       fixedShot = shot
     }
-    player.idleClipIndex = moving || airTime !== undefined || player.seated || walking || shot ? 0 : dance
+    player.idleClipIndex = inSea(p[0], p[2]) || moving || airTime !== undefined || player.seated || walking || shot ? 0 : dance
     updateDog(player)
     seat = undefined
-    if (!player.seated && airTime === undefined) {
+    if (!swimming && !player.seated && airTime === undefined) {
       if (p[2] > 0) {
         const outdoor = availableSeat(p, network.peers)
         seat = outdoor?.position
@@ -341,9 +350,9 @@ export function createControls(
     const couch = player.seated && player.seatPose === 'bench'
     const lap = player.seated && onBuddhaLap(p[0], p[2])
     const eyeLevel = lap ? buddha.height * .5
-      : p[1] + (couch ? 1.64 : player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
+      : p[1] + (swimming ? wadingDepth + .48 : couch ? 1.64 : player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
     // Soften the steps at the stage and deck without delaying a jump or fall.
-    target[1] = !firstFrame && !player.seated && !seatView && !shot && airTime === undefined && Math.abs(eyeLevel - target[1]) < .45
+    target[1] = !firstFrame && !player.seated && !seatView && !shot && airTime === undefined && (p[1] < 0 || Math.abs(eyeLevel - target[1]) < .45)
       ? filterCameraInput(target[1], eyeLevel, 1 - Math.exp(-14 * dt))
       : eyeLevel
     target[2] = p[2]

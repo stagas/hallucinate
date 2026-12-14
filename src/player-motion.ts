@@ -1,7 +1,9 @@
+import { ballClearanceSq, type VisibleBall } from './beach-balls.ts'
 import { doorX, hall } from './berghain.ts'
 import { characterHeight, characterSoleHeight } from './character-data.ts'
 import { fallPoseEnd, gravity, jumpApex, jumpDuration, jumpEndSpeed, jumpOffset } from './character-jump.ts'
 import type { crowdContact } from './crowd-motion.ts'
+import { deepWater, inSea, limitToIsland } from './island.ts'
 import { collideRoom } from './room-collision.ts'
 import { createSwingDoorPhysics, type DoorObstacle } from './swing-doors.ts'
 import type { Player, Vec3 } from './types.ts'
@@ -18,7 +20,8 @@ export function createPlayerMotion(
   contact?: ReturnType<typeof crowdContact>,
   height = () => characterHeight,
   hinges = createSwingDoorPhysics(),
-  stallDoors = createStallDoors(position)
+  stallDoors = createStallDoors(position),
+  balls: readonly VisibleBall[] = []
 ) {
   hinges.update(hall, position, 0, false, position, .18)
   let doors: DoorObstacle[] | undefined
@@ -35,6 +38,21 @@ export function createPlayerMotion(
 
   function resolveMove(x: number, z: number, people = contact?.people) {
     const step = flight ? 0 : stepHeight
+    // Clip only the inward part of a stride. This keeps the avatar outside
+    // a ball while waiting for the bounce, and allows sliding past its side.
+    for (const { position: ball } of balls) {
+      const dx = x - ball[0], dz = z - ball[2], d2 = dx * dx + dz * dz
+      const clearance = ballClearanceSq(ball[1], position[1], height())
+      if (d2 >= clearance) continue
+      // When landing on a ball, never turn an existing overlap into a
+      // longer stride. The ball itself yields the rest of the distance.
+      const startSq = (position[0] - ball[0]) ** 2 + (position[2] - ball[2]) ** 2
+      if (d2 >= startSq) continue
+      if (!d2) return
+      const scale = Math.sqrt(Math.min(clearance, startSq) / d2)
+      x = ball[0] + dx * scale
+      z = ball[2] + dz * scale
+    }
     const point = collideRoom(position, x, z, step, radius, people, doors)
     if (!walkable(...point)) return
     if (position[1] + height() > headroom(...point)) return
@@ -59,6 +77,12 @@ export function createPlayerMotion(
   // pedestrian the player would actually reach after colliding with props.
   function advance(stride: number) {
     const x = position[0] + dirX * stride, z = position[2] + dirZ * stride
+    if (inSea(position[0], position[2])) {
+      // Project the whole stride onto the boundary. Resolving X and Z
+      // separately would drift sideways when swimming directly out to sea.
+      commitMove(resolveMove(...limitToIsland(x, z)))
+      return
+    }
     doors = inWashroom(position[0], position[2])
       ? stallDoors.obstacles(x, z)
       : Math.abs(position[2]) < 5
@@ -95,7 +119,10 @@ export function createPlayerMotion(
       if (!flight) flight = { kind: 'fall', speed: 0 }
     },
     jump() {
-      if (!flight) flight = { kind: 'jump', takeoff: position[1], elapsed: 0 }
+      if (!flight && !deepWater(position[0], position[2])) flight = { kind: 'jump', takeoff: position[1], elapsed: 0 }
+    },
+    get swimming() {
+      return !flight && deepWater(position[0], position[2])
     },
     get airTime() {
       if (!flight) return undefined

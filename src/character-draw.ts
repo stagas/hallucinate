@@ -35,7 +35,7 @@ import {
 import { addCharacterHat } from './character-hat.ts'
 import { addCharacterHood } from './character-hood.ts'
 import { addJetpack, setJetpackArmPose, setJetpackLegPose } from './character-jetpack.ts'
-import { landingBlendDuration } from './character-jump.ts'
+import { jumpEndSpeed, landingBlendDuration } from './character-jump.ts'
 import { calfKneeHeight, characterHead, characterParts, characterPoseJoints, characterPoseJointSet, hairScale } from './character-parts.ts'
 import { placeCharacterPose, sampleBasePose, sampleCharacterPose, sampleClipPose, sampleStandingPose } from './character-rig.ts'
 import { hasShavedSides } from './character-street-hair.ts'
@@ -53,10 +53,12 @@ import {
   isTrackJacket,
   jewelryGold,
   resolvePlayerStyle,
-  sockStyles
+  sockStyles,
+  swimwearFor
 } from './character-style.ts'
 import { danceCount, danceFps } from './dance-assets.ts'
 import { createDancerBatch, type DancerBatch } from './dancer-batch.ts'
+import { beachRadius, islandDistanceSq, wadingDepth } from './island.ts'
 import { add, cross, dot, lengthSq, lerpVec3, mix, normalize, scale, setVec3, smoothstep, subtract } from './math.ts'
 import { swing, swingAngle } from './tree-swing.ts'
 import type {
@@ -588,7 +590,8 @@ function renderPose(
       else if (changingSeat) transition.duration = mode === 'stand' ? .36 : .2
       else if (previousMode === 'jump' || previousMode === 'hang') transition.duration = landingBlendDuration
       else transition.duration = dance ? danceEnterBlendDuration : danceExitBlendDuration
-      transition.waterEntrySpeed = swimOffset !== 0 ? player.waterEntrySpeed ?? 0 : 0
+      // A jump off the beach reaches the sea at the end of the jump arc.
+      transition.waterEntrySpeed = swimOffset !== 0 ? player.waterEntrySpeed ?? (previousMode === 'jump' ? jumpEndSpeed : 0) : 0
     }
   }
 
@@ -628,7 +631,7 @@ function renderPose(
   // Network jumps carry a takeoff height. Local physics already includes the vertical displacement.
   // Blend the waterline offset together with the limbs so a stroke starts at the visible waterline.
   if (!player.seated && !dance && !player.ledge) {
-    const waterline = height - characterSoleHeight
+    const waterline = height - characterSoleHeight + (swimOffset ? wadingDepth : 0)
     groundCharacterPose(pose, waterline + swimOffset, jumping && !player.jumpPositionIncludesLift ? height + jumpStartBottom(rig) : undefined)
     if (player.mode === 'swimMove') liftSwimHead(pose, waterline, turn)
   }
@@ -1249,6 +1252,10 @@ function addCharacterPart(
           partBox(scope, pieceA, pieceB, width * 0.022, depth * 0.034, cord, crownBasis)
         }
       }
+    }
+    if (style.swimwear && !style.female) {
+      partPiece(scope, -.075, .075, style.pants, width * 1.06, depth * 1.07)
+      partPiece(scope, .035, .095, style.shirt, width * 1.07, depth * 1.08)
     }
     if ((!item || item === 'bottom') && isLingerieBottom(style.bottomCut)) {
       partPiece(scope, -0.075, 0.065, style.pants, width * 1.04, depth * 1.05)
@@ -2045,6 +2052,11 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
           position: [...actor.position], turn: actor.turn
         }
         transitions.set(actor, transition)
+      }
+      // Keep the animation cache keyed by the actual actor. The beach look
+      // is temporary and never enters the designer, storage or motion packets.
+      if (!studio && !actor.crowdDancer && islandDistanceSq(actor.position[0], actor.position[2]) >= beachRadius ** 2) {
+        actor = { ...actor, ...swimwearFor(actor.style) }
       }
       const pose = renderPose(rig, time, actor, base, undefined, points, 0, transition, dance, atStage(actor) ? stageTime : songTime)
       if (local && studio) standForFitting(pose, actor.position, actor.turn)

@@ -1,10 +1,15 @@
+import { ballRadius, ballStarts, type VisibleBall } from './beach-balls.ts'
 import { doorX, hall } from './berghain.ts'
 import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import { buildFacade, roofHeight, windowSize } from './club-facade.ts'
 import facadeFragment from './glsl/facade.frag'
 import facadeVertex from './glsl/facade.vert'
+import islandFragment from './glsl/island.frag'
+import islandVertex from './glsl/island.vert'
 import skyFragment from './glsl/sky.frag'
 import { createGrass } from './grass.ts'
+import { buildIsland } from './island-mesh.ts'
+import { beachRadius, inSea, islandZ, seaLevel, shoreRadius } from './island.ts'
 import { backdropVertex } from './marquee.ts'
 import type { Vec3 } from './types.ts'
 import { setupVertexArray } from './vertex-array-setup.ts'
@@ -13,14 +18,30 @@ import { createProgram, programUniformLocation } from './webgl.ts'
 export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTexture, signal: AbortSignal) {
   const sky = createProgram(gl, backdropVertex, skyFragment)
   const facade = createProgram(gl, facadeVertex, facadeFragment)
+  const island = createProgram(gl, islandVertex, islandFragment)
+  const land = (name: string) => programUniformLocation(gl, island, name)
+  const mesh = buildIsland(), terrain = gl.createVertexArray()
+  gl.bindVertexArray(terrain)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW)
+  gl.enableVertexAttribArray(0)
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0)
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW)
+  gl.bindVertexArray(null)
+  gl.useProgram(island)
+  gl.uniform3f(land('island'), islandZ, beachRadius, shoreRadius)
+  for (const program of [sky, island]) {
+    gl.useProgram(program)
+    gl.uniform3f(programUniformLocation(gl, program, 'sunDirection'), -.885, -.082, .458)
+    // Above the gap between the tree and stage, seen from the courtyard.
+    gl.uniform3f(programUniformLocation(gl, program, 'moonDirection'), .53828, .34978, .76675)
+  }
   const u = (name: string) => programUniformLocation(gl, sky, name)
   gl.useProgram(sky)
   gl.uniform1f(u('sunRadius'), .027)
   gl.uniform1f(u('moonRadius'), .019)
   gl.uniform1f(u('cityNight'), .63)
-  gl.uniform3f(u('sunDirection'), -.885, -.082, .458)
-  // Above the gap between the tree and stage, seen from the courtyard.
-  gl.uniform3f(u('moonDirection'), .53828, .34978, .76675)
   gl.uniform3f(u('skyHorizon'), .46, .45, .57)
   gl.uniform3f(u('skyZenith'), .055, .084, .20)
   gl.uniform3f(u('skyGlow'), .41, .10, .01)
@@ -31,17 +52,35 @@ export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTex
   gl.uniform1f(f('entrance'), doorX)
   gl.uniform3fv(f('windowSize'), windowSize)
   gl.uniform1i(f('haze'), 0)
-  const grass = await createGrass(gl, sky, signal)
-  function ground(camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3) {
+  const grass = await createGrass(gl, island, signal)
+  const wakes = new Float32Array(4 * ballStarts.length)
+  function ground(camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3, balls: readonly VisibleBall[]) {
     grass(camera, eye, time, feet)
+    gl.useProgram(island)
+    gl.uniformMatrix4fv(land('viewProjection'), false, camera.viewProjection)
+    gl.uniform1f(land('windTime'), time)
+    gl.uniform3fv(land('eye'), eye)
+    gl.uniform3f(land('swimmer'), feet[0], feet[2], Number(inSea(feet[0], feet[2])))
+    let count = 0
+    for (const { position: [x, y, z] } of balls) {
+      const h = y - seaLevel
+      if (h >= ballRadius || !inSea(x, z)) continue
+      const i = count++ * 4
+      wakes[i] = x
+      wakes[i + 1] = z
+      wakes[i + 2] = Math.sqrt(Math.max(0, ballRadius * ballRadius - h * h))
+      wakes[i + 3] = Math.min(1, (ballRadius - h) * 5)
+    }
+    gl.uniform1i(land('wakeCount'), count)
+    if (count) gl.uniform4fv(land('wakes[0]'), wakes)
+    gl.bindVertexArray(terrain)
+    gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0)
     gl.useProgram(sky)
-    gl.uniform1f(u('windTime'), time)
     const { forward, right, up, focalLength } = camera
     const height = 1 / focalLength, width = height * gl.drawingBufferWidth / gl.drawingBufferHeight
     gl.uniform3fv(u('skyForward'), forward)
     gl.uniform3f(u('skyRight'), right[0] * width, right[1] * width, right[2] * width)
     gl.uniform3f(u('skyUp'), up[0] * height, up[1] * height, up[2] * height)
-    gl.uniform3fv(u('groundEye'), eye)
     gl.uniform2f(u('cloudDrift'), time * .004, 0)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, noise)

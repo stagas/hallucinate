@@ -8,6 +8,7 @@ uniform vec2 right;
 uniform mat4 viewProjection;
 uniform float reach;
 uniform float patchSize;
+uniform vec2 lawn;
 uniform vec3 feet;
 out vec3 color;
 #include "./grass.glsl"
@@ -21,6 +22,8 @@ void main() {
   vec4 light = grassLight(p);
   vec2 growth = textureLod(meadow, p * turfScale, 0.).gb;
   vec2 wind = grassWind(p);
+  float shore = distance(p,vec2(0.,lawn.x));
+  fade *= 1. - smoothstep(lawn.y - 2.4, lawn.y, shore);
   float size = fade * light.a * (.67 + .68*growth.x);
   float tip = 1. - abs(shape.w);
   vec2 away = p - feet.xz;

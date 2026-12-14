@@ -68,18 +68,25 @@ function danceArea(x: number, z: number) {
 const surfaceStepHeight = .45
 
 // CityVibe's blocksPedestrianAt permits steps that separate an overlapping pair.
-function blockedByPedestrian(actors: Player[], actor: Player, x: number, y: number, z: number) {
+function blockedByPedestrian(actors: Player[], actor: Player, x: number, y: number, z: number, clearance = .57) {
   const from = actor.position
   return actors.some(other => {
     if (other === actor) return false
     const p = other.position
     const distanceSq = (x - p[0]) ** 2 + (z - p[2]) ** 2
-    return Math.abs(y - p[1]) < .8 && distanceSq < .57 ** 2 && distanceSq < (from[0] - p[0]) ** 2 + (from[2] - p[2]) ** 2
+    return Math.abs(y - p[1]) < .8 && distanceSq < clearance ** 2 && distanceSq < (from[0] - p[0]) ** 2 + (from[2] - p[2]) ** 2
   })
 }
 
 export function crowdHeight(x: number, z: number) {
   return floorAt(x, z) + characterSoleHeight
+}
+
+export function clearSpot(actors: Player[], actor: Player, x: number, z: number) {
+  const y = crowdHeight(x, z)
+  return (inside(x, z, .39) || danceArea(x, z)) && Math.abs(y - actor.position[1]) <= surfaceStepHeight
+    && floorAt(x, z, .3) <= y - characterSoleHeight + surfaceStepHeight
+    && !blockedByPedestrian(actors, actor, x, y, z, .555)
 }
 
 // CityVibe pedestrian-paths.ts, for the club's on-foot NPCs.

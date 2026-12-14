@@ -1,9 +1,15 @@
 import type { ServerWebSocket } from 'bun'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { resolve, sep } from 'node:path'
+import { openBallStorage } from './server/ball-storage.ts'
+import { partyDancers } from './src/actors.ts'
+import { clearSpot } from './src/crowd-motion.ts'
+import { ballRepair, checkInterval, createSharedCrowd, crowdBit, crowdPacket, encodeNudges, encodeWorldCheck, readNudges, repairRequest } from './src/world-sync.ts'
+import { stepBeachBalls } from './src/ball-physics.ts'
 import { berghainPlaybackResponse, nextVideo } from './server/berghain-playback.ts'
 import { chatHistory, saveChatMessage } from './server/chat-history.ts'
 import { adminReply, C_ADMIN_LOGIN, C_NEXT_VIDEO, decodeAdminText, encodePlayback, S_ADMIN } from './src/admin-protocol.ts'
+import { ballInterval, ballPacket, encodeBalls, readBalls } from './src/beach-balls.ts'
 import { hall } from './src/berghain.ts'
 import { buddha, onBuddhaLap } from './src/buddha.ts'
 import { characterSoleHeight } from './src/character-data.ts'
@@ -27,7 +33,8 @@ import {
   waterPacket
 } from './src/protocol.ts'
 import { nearestSwing, onSwingArc } from './src/tree-swing.ts'
-import { indoors, worldLimit } from './src/venue.ts'
+import { islandDistanceSq, islandFloor, worldLimit } from './src/island.ts'
+import { indoors } from './src/venue.ts'
 import { fixtures, type Stall, stallAt, stalls, washroom } from './src/washroom.ts'
 
 type Session = {
@@ -39,6 +46,7 @@ type Session = {
   chats: number
   admin: boolean
   logins: number
+  lastRepair?: number
   lastWater?: { index: number; until: number }
 }
 const doorPushes = new Map<number, { angle: number; stamp: number }>()
@@ -47,6 +55,30 @@ const adminPassword = process.env.ADMIN_PASSWORD
 const adminDigest = adminPassword ? createHash('sha256').update(adminPassword).digest() : undefined
 const lastSkip = { hall: 0, openAir: 0 }
 const members = new Map<number, Session>()
+const dancers = partyDancers()
+const shared = createSharedCrowd(dancers)
+const { balls, save: saveBalls } = openBallStorage()
+let nextBallSave = 0
+let ballTimer: ReturnType<typeof setInterval> | undefined
+
+function stopBalls() {
+  clearInterval(ballTimer)
+  ballTimer = undefined
+  nextBallSave = 0
+  saveBalls()
+}
+
+function updateBalls() {
+  // Silent replica for SQLite and guests joining mid-flight.
+  stepBeachBalls(balls, 3, shared.world)
+  // Checkpoint on launch and once per second during long drifts.
+  if (!balls.some(ball => ball.active)) stopBalls()
+  else if (Date.now() >= nextBallSave) {
+    nextBallSave = Date.now() + 1000
+    saveBalls()
+  }
+}
+
 const sessions = new Set<number>()
 const dist = resolve(import.meta.dir, 'dist')
 let nextId = 0
@@ -61,6 +93,10 @@ function join(ws: ServerWebSocket<Session>, state: SpawnPacket) {
   if (!name) throw new Error('Missing nickname')
   ws.sendBinary(encodeRoomState({ selfId: id, room: 0, players: Array.from(members.values()).flatMap(peer => peer.state ?? []) }))
   ws.sendBinary(new Uint8Array([S_ADMIN, ws.data.admin ? adminReply.ready : adminReply.locked]))
+  ws.sendBinary(shared.snapshot())
+  ws.sendBinary(encodeBalls(balls))
+  // Resume only after the first returning guest gets the exact saved pose.
+  if (!members.size && balls.some(ball => ball.active)) ballTimer = setInterval(updateBalls, ballInterval)
   for (const peer of members.values()) if (peer.name) ws.sendBinary(encodeNickname(peer.id, peer.name))
   for (const message of chatHistory(room)) ws.sendBinary(encodeChatMessage(message, true))
   for (const [index, push] of doorPushes) {
@@ -81,6 +117,57 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
   }
   if (++data.messages > 100) throw new Error('Rate limit')
   const type = view.getUint8(0)
+  if (type === crowdPacket && state) {
+    const accepted = new Set<number>(), rejected = new Set<number>()
+    readNudges(view, (index, x, z) => {
+      const actor = dancers[index]
+      if (!actor || accepted.has(index) || rejected.has(index)) throw new Error('Invalid dancer')
+      const [px, py, pz] = actor.position
+      if (Math.hypot(px - x, pz - z) > 1 || Math.hypot(protocolToScene(state.x) - px, protocolToScene(state.y) - pz) > 1.6
+        || Math.abs(protocolToScene(state.height) - py) > 1.8 || !clearSpot(dancers, actor, x, z)) {
+        rejected.add(index)
+        return
+      }
+      shared.set(index, x, z)
+      accepted.add(index)
+    })
+    if (accepted.size) ws.publish(room, encodeNudges(dancers, accepted))
+    if (rejected.size) ws.sendBinary(encodeNudges(dancers, rejected))
+    return
+  }
+  if (type === repairRequest && state) {
+    const mask = view.getUint8(1)
+    if (view.byteLength !== 2 || !mask || mask > 15) throw new Error('Invalid repair request')
+    const now = Date.now()
+    if (data.lastRepair && now - data.lastRepair < 250) return
+    data.lastRepair = now
+    if (mask & crowdBit) ws.sendBinary(shared.snapshot())
+    if (mask & 7) {
+      const repair = encodeBalls(balls, mask & 7)
+      repair[0] = ballRepair
+      ws.sendBinary(repair)
+    }
+    return
+  }
+  if (type === ballPacket && state) {
+    const updates = new Map<number, typeof balls[number]>()
+    readBalls(view, (i, ball) => {
+      const [x, y, z] = ball.position
+      const distance = Math.hypot(x - protocolToScene(state.x), z - protocolToScene(state.y))
+      if (!ball.active || distance > 1.6 || Math.abs(y - protocolToScene(state.height)) > 2.9
+        || islandDistanceSq(x, z) > worldLimit ** 2 || y < islandFloor(x, z) || y > hall.height
+        || Math.hypot(...ball.velocity) > 10 || Math.abs(ball.wave ?? 0) > 1e8) throw new Error('Invalid ball contact')
+      updates.set(i, ball)
+    })
+    for (const [i, ball] of updates) balls[i] = ball
+    ws.publish(room, encodeBalls(balls, view.getUint8(1)))
+    if (!ballTimer) {
+      ballTimer = setInterval(updateBalls, ballInterval)
+      saveBalls()
+      nextBallSave = Date.now() + 1000
+    }
+    return
+  }
   if (type === C_HEARTBEAT && view.byteLength === 1) return
   if (type === C_ADMIN_LOGIN && state) {
     if (++data.logins > 4) {
@@ -161,9 +248,11 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
   }
   if (type !== C_MOTION) throw new Error('Unknown packet')
   const packet = decodeClientMotion(view)
+  const px = protocolToScene(packet.x), pz = protocolToScene(packet.y)
+  // Motion packets round each horizontal component to the nearest centimetre.
   if (
-    Math.max(Math.abs(packet.x), Math.abs(packet.y)) > sceneToProtocol(worldLimit)
-    || packet.height < 0 || packet.height > sceneToProtocol(hall.height) || packet.idleClipIndex > danceCount
+    islandDistanceSq(px, pz) > (worldLimit + .008) ** 2
+    || packet.height < sceneToProtocol(islandFloor(px, pz)) || packet.height > sceneToProtocol(hall.height) || packet.idleClipIndex > danceCount
     || packet.jetpackFlight !== 'ground'
     || packet.seatedPose && packet.seatedPose !== 'bench' && packet.seatedPose !== 'chair' && packet.seatedPose !== 'swing'
   ) throw new Error('Invalid pose')
@@ -278,7 +367,11 @@ const server = Bun.serve({
       releaseSeat(ws.data.id)
       sessions.delete(ws.data.id)
       if (members.delete(ws.data.id)) server.publish(room, encodeLeave(ws.data.id))
+      if (!members.size && ballTimer) stopBalls()
     }
   }
 })
+setInterval(() => {
+  if (members.size) server.publish(room, encodeWorldCheck(dancers, balls))
+}, checkInterval)
 console.log('Party listening on', server.url.href)
