@@ -4,7 +4,7 @@ import { createBeachBalls, hitBeachBalls, stepBeachBalls } from '../src/ball-phy
 import { ballRadius as r, encodeBalls } from '../src/beach-balls.ts'
 import { characterRunSpeed, characterSoleHeight } from '../src/character-data.ts'
 import { entranceLounge } from '../src/courtyard.ts'
-import { islandSurface, islandZ, seaLevel, shoreRadius, worldLimit } from '../src/island.ts'
+import { islandSurface, islandZ, seaLevel, shoreDistance, shoreline, swimLimit } from '../src/island.ts'
 import { createLocalBalls as createBallView } from '../src/local-balls.ts'
 import { stagePoint } from '../src/open-air.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
@@ -114,12 +114,13 @@ test('the beach slopes downhill, water supports a ball, and the swim limit keeps
   const beach = moving([82, islandSurface(82, islandZ) + r, islandZ], [0, -1, 0])
   stepBeachBalls([beach])
   expect(beach.velocity[0]).toBeGreaterThan(0)
-  const sea = moving([worldLimit - r, seaLevel + r, islandZ], [2, -1, 0])
+  const limit = shoreline[0][0] + swimLimit
+  const sea = moving([limit - r, seaLevel + r, islandZ], [2, -1, 0])
   stepBeachBalls([sea])
   expect(sea.velocity[0]).toBeLessThan(0)
   for (let i = 0; i < 100; i++) stepBeachBalls([sea])
   expect(sea.active).toBe(true)
-  expect(sea.position[0]).toBeLessThan(worldLimit - r - 1)
+  expect(sea.position[0]).toBeLessThan(limit - r - 1)
   const start = sea.position[0], height = sea.position[1]
   let bob = 0
   for (let i = 0; i < 80; i++) {
@@ -134,7 +135,7 @@ test('the beach slopes downhill, water supports a ball, and the swim limit keeps
   const drifting = structuredClone(sea)
   for (let i = 0; i < 2000 && drifting.active; i++) stepBeachBalls([drifting])
   expect(drifting.active).toBe(false)
-  expect(Math.abs(drifting.position[0] - shoreRadius)).toBeLessThan(.5)
+  expect(Math.abs(shoreDistance(drifting.position[0], drifting.position[2]))).toBeLessThan(.5)
   expect(hitBeachBalls([sea], sea.position[0] - 1, seaLevel - .8, islandZ)).toBe(true)
 })
 

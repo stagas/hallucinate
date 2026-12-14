@@ -3,7 +3,8 @@ precision highp float;
 in vec3 world;
 out vec4 pixel;
 uniform vec3 eye;
-uniform vec3 island; // centre Z, beach radius, waterline radius
+in float offshore;
+uniform float beachWidth;
 uniform int wakeCount;
 uniform vec4 wakes[3]; // centre XZ, contact radius and strength
 uniform vec3 swimmer; // XZ and strength
@@ -25,17 +26,16 @@ vec3 lawn(vec2 p, vec2 dx, vec2 dy) {
 
 // The meadow tile also has continuous noise at three different scales.
 // Sample with gradients so fine ripples recede into the distance cleanly.
-vec3 coast(vec2 p, float radius, vec3 ray, float dist, vec2 dx, vec2 dy) {
-  float offshore = radius - island.z;
+vec3 coast(vec2 p, vec3 ray, float dist, vec2 dx, vec2 dy) {
   float t = windTime;
   vec3 sand = vec3(0.);
   if (offshore < 1.) {
     vec4 grain = textureGrad(meadow, p*.27, dx*.27, dy*.27);
     vec3 dune = textureGrad(meadow, p*.046, dx*.046, dy*.046).gba;
-    float beds = sin(radius*11. + dune.g*7. + grain.g*2.) * (1.-smoothstep(8.,30.,dist));
+    float beds = sin(offshore*11. + dune.g*7. + grain.g*2.) * (1.-smoothstep(8.,30.,dist));
     float tone = .80 + .24*dune.r + .11*grain.g + .22*(grain.r-.44) + .032*beds;
     sand = mix(vec3(.74,.58,.48), vec3(.55,.45,.50), dune.b) * tone;
-    float grass = 1.-smoothstep(-2.2,1.3, radius-island.y + (dune.r-.5)*3. + (grain.g-.5)*1.6);
+    float grass = 1.-smoothstep(-2.2,1.3, offshore+beachWidth + (dune.r-.5)*3. + (grain.g-.5)*1.6);
     if (grass > 0.) sand = mix(sand, lawn(p,dx,dy), grass);
     float wet = smoothstep(-3.,-.5,offshore + .85*dune.g + .3*grain.g);
     sand = mix(sand, sand*vec3(.62,.67,.83) + vec3(.02,.04,.08), wet);
@@ -103,8 +103,7 @@ vec3 coast(vec2 p, float radius, vec3 ray, float dist, vec2 dx, vec2 dy) {
 void main() {
   vec2 p = world.xz;
   vec2 dx = dFdx(p), dy = dFdy(p);
-  float r = length(p - vec2(0.,island.x));
-  if (r < island.y - 5.) {
+  if (offshore < -beachWidth - 4.) {
     pixel = vec4(lawn(p,dx,dy),1.);
     return;
   }
@@ -112,5 +111,5 @@ void main() {
   float d = length(view);
   vec3 ray = view / d;
   // The coast shader's final blend is entirely horizon at this distance.
-  pixel = vec4(d >= 490. && r > island.z + 1. ? seaHorizon(ray) : coast(p,r,ray,d,dx,dy),1.);
+  pixel = vec4(d >= 490. && offshore > 1. ? seaHorizon(ray) : coast(p,ray,d,dx,dy),1.);
 }

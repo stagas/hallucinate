@@ -64,5 +64,5 @@ void main() {
   } else {
     color = vec3(.035,.04,.055) + (primary + secondary) * (.18 + .18 * uv.y);
   }
-  pixel = vec4(mix(color, vec3(.55,.51,.58), smoothstep(58.,400.,length(eye-p))), 1.);
+  pixel = vec4(color, 1.);
 }

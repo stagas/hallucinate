@@ -1,6 +1,7 @@
 import { updateDog } from './actors.ts'
 import { pickDrink } from './bars.ts'
 import type { VisibleBall } from './beach-balls.ts'
+import { hall } from './berghain.ts'
 import { buddha, onBuddhaLap } from './buddha.ts'
 import { cameraInputBlend, createCameraFollow, filterCameraInput, isScenePointerTarget, setSceneMouseDragging } from './camera-input.ts'
 import { cameraRay, createCameraMatrix, updateCameraMatrix } from './camera-matrix.ts'
@@ -24,6 +25,8 @@ import { floorAt, indoors, seats, walkable } from './venue.ts'
 import { createWashroomActions } from './washroom-actions.ts'
 import { createStallDoors } from './washroom-doors.ts'
 import { cubicleCamera, stallAt } from './washroom.ts'
+
+const maxZoom = 260
 
 export function createControls(
   canvas: HTMLCanvasElement,
@@ -60,7 +63,7 @@ export function createControls(
   const atStage = stageDistanceSq(p[0], p[2]) < openAirRange ** 2 && stageLocal(p[0], p[2])[1] > 0
   let yaw = view ? view.yaw % (2 * Math.PI) : atStage ? stageYaw : 0
   let pitch = view ? clamp(view.pitch, -.88, 1.49) : atStage ? -.10 : .052
-  let zoom = view ? clamp(view.zoom, .8, 45) : 5.2
+  let zoom = view ? clamp(view.zoom, .8, maxZoom) : 5.2
   let desiredYaw = yaw, desiredPitch = pitch, desiredZoom = zoom
   let nudged = false
   const motion = createPlayerMotion(
@@ -127,7 +130,7 @@ export function createControls(
   }
   if (!view) frameSeat()
   else if (player.seated && typeof view.previousZoom === 'number' && Number.isFinite(view.previousZoom)) {
-    previousZoom = clamp(view.previousZoom, .8, 45)
+    previousZoom = clamp(view.previousZoom, .8, maxZoom)
   }
   function readView(): SavedView {
     return { yaw: desiredYaw, pitch: desiredPitch, zoom: desiredZoom, previousZoom }
@@ -212,7 +215,7 @@ export function createControls(
   function zoomBy(factor: number) {
     if (fixedShot) return
     cancelSeatView()
-    desiredZoom = clamp(desiredZoom * factor, .8, 45)
+    desiredZoom = clamp(desiredZoom * factor, .8, maxZoom)
   }
   window.addEventListener('pointerdown', event => {
     if (!enabled() || event.button !== 0 || !isScenePointerTarget(event.target, canvas)) return
@@ -407,7 +410,7 @@ export function createControls(
     const framing = fixedShot || couch || lap ? clamp(canvas.width / canvas.height, .5, 1) : 1
     if (firstFrame) focalScale = framing
     else if (focalScale !== framing) focalScale = filterCameraInput(focalScale, framing, 1 - Math.exp(-8 * dt))
-    updateCameraMatrix(camera, eye, target, canvas.width, canvas.height, focalScale, indoors(eye[0], eye[2]) ? 125 : 600)
+    updateCameraMatrix(camera, eye, target, canvas.width, canvas.height, focalScale, eye[1] <= hall.height && indoors(eye[0], eye[2]) ? 125 : 600)
     if (held) network.spray(sprayCode(held, Math.atan2(camera.forward[0], camera.forward[2])))
     firstFrame = false
     const action = airTime === undefined && restroom.prompt()

@@ -9,8 +9,7 @@ import islandFragment from './glsl/island.frag'
 import islandVertex from './glsl/island.vert'
 import skyFragment from './glsl/sky.frag'
 import { createGrass } from './grass.ts'
-import { buildIsland } from './island-mesh.ts'
-import { beachRadius, inSea, islandZ, seaLevel, shoreRadius } from './island.ts'
+import { beachWidth, inSea, seaLevel } from './island.ts'
 import { backdropVertex } from './marquee.ts'
 import type { Vec3 } from './types.ts'
 import { setupVertexArray } from './vertex-array-setup.ts'
@@ -21,17 +20,8 @@ export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTex
   const facade = createProgram(gl, facadeVertex, facadeFragment)
   const island = createProgram(gl, islandVertex, islandFragment)
   const land = (name: string) => programUniformLocation(gl, island, name)
-  const mesh = buildIsland(), terrain = gl.createVertexArray()
-  gl.bindVertexArray(terrain)
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
-  gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW)
-  gl.enableVertexAttribArray(0)
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0)
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW)
-  gl.bindVertexArray(null)
   gl.useProgram(island)
-  gl.uniform3f(land('island'), islandZ, beachRadius, shoreRadius)
+  gl.uniform1f(land('beachWidth'), beachWidth)
   for (const program of [sky, island]) {
     gl.useProgram(program)
     gl.uniform3f(programUniformLocation(gl, program, 'sunDirection'), -.885, -.082, .458)
@@ -53,7 +43,16 @@ export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTex
   gl.uniform1f(f('entrance'), doorX)
   gl.uniform3fv(f('windowSize'), windowSize)
   gl.uniform1i(f('haze'), 0)
-  const grass = await createGrass(gl, island, signal)
+  const { grass, mesh } = await createGrass(gl, island, signal)
+  const terrain = gl.createVertexArray()
+  gl.bindVertexArray(terrain)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW)
+  gl.enableVertexAttribArray(0)
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0)
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW)
+  gl.bindVertexArray(null)
   const wakes = new Float32Array(4 * ballStarts.length)
   function ground(camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3, balls: readonly VisibleBall[]) {
     if (passes.grass || passes.ground) grass(camera, eye, time, feet)

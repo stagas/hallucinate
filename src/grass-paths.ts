@@ -1,7 +1,7 @@
 import { doorX, hall } from './berghain.ts'
 import { buddha } from './buddha.ts'
 import { entranceLounge, kiosk, type Lounge, rugHalf, stageLounge, treeLounge } from './courtyard.ts'
-import { mix, smoothstep } from './math.ts'
+import { catmullRom, mix, smoothstep } from './math.ts'
 import { danceCenter, danceFan, deckFront, stageDistanceSq, stageLocal } from './open-air.ts'
 import { rock } from './rock.ts'
 import { anchors } from './tree-swing.ts'
@@ -14,10 +14,6 @@ type Knot = [x: number, z: number, radius: number, wear?: number]
 function opening({ x, z, turns }: Lounge): Knot {
   const d = rugHalf - .3
   return [x + d * Math.sin(turns[0]), z + d * Math.cos(turns[0]), 1.15, .76]
-}
-
-function catmullRom(a: number, b: number, c: number, d: number, t: number) {
-  return b + .5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
 }
 
 // A half-disc centred on the stage steps. The long falloff lets the grass

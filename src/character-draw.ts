@@ -59,7 +59,7 @@ import {
 } from './character-style.ts'
 import { danceCount, danceFps } from './dance-assets.ts'
 import { createDancerBatch, createDancerClip, cullDancers, type DancerBatch } from './dancer-batch.ts'
-import { beachRadius, islandDistanceSq, wadingDepth } from './island.ts'
+import { beachWidth, shoreDistance, wadingDepth } from './island.ts'
 import { add, cross, dot, lengthSq, lerpVec3, mix, normalize, scale, setVec3, smoothstep, subtract } from './math.ts'
 import type { SprayPose, Sprays } from './sprays.ts'
 import { swing, swingAngle } from './tree-swing.ts'
@@ -2084,7 +2084,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
       }
       // Keep the animation cache keyed by the actual actor. The beach look
       // is temporary and never enters the designer, storage or motion packets.
-      if (!studio && !actor.crowdDancer && islandDistanceSq(actor.position[0], actor.position[2]) >= beachRadius ** 2) {
+      if (!studio && !actor.crowdDancer && shoreDistance(actor.position[0], actor.position[2]) >= -beachWidth) {
         actor = { ...actor, ...swimwearFor(actor.style) }
       }
       const pose = renderPose(rig, time, actor, base, undefined, points, 0, transition, dance, atStage(actor) ? stageTime : songTime)

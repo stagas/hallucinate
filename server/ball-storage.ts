@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createBeachBalls } from '../src/ball-physics.ts'
 import { ballRadius } from '../src/beach-balls.ts'
-import { islandSurface } from '../src/island.ts'
+import { limitToIsland, islandSurface } from '../src/island.ts'
 import { rock } from '../src/rock.ts'
 import { nearProp } from '../src/yard-obstacles.ts'
 import { cacheDirectory } from './local-paths.ts'
@@ -30,11 +30,14 @@ export function openBallStorage() {
   const balls = createBeachBalls()
   for (const row of db.query<SavedBall, []>('SELECT * FROM balls').all()) {
     if (!balls[row.id]) continue
+    // A changed coastline can strand an old save beyond swimming range or under the sand.
+    const [x, z] = limitToIsland(row.x, row.z)
+    const floor = islandSurface(x, z)
     balls[row.id] = {
-      position: [row.x, row.y, row.z],
+      position: [x, Math.max(floor, row.y), z],
       velocity: [row.vx, row.vy, row.vz],
       // Wake balls saved in midair or inside the new rock so physics separates them.
-      active: !!row.active || row.y > islandSurface(row.x, row.z) + ballRadius + .01 || nearProp(rock, row.x, row.z, ballRadius),
+      active: !!row.active || Math.abs(row.y - floor - ballRadius) > .01 || x !== row.x || z !== row.z || nearProp(rock, x, z, ballRadius),
       wave: row.wave ?? undefined
     }
   }

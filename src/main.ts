@@ -423,6 +423,8 @@ export async function start() {
   }
   function frame(stamp: number) {
     if (signal.aborted) return
+    // The first animation timestamp can predate our synchronous frame or resume.
+    stamp = Math.max(last, stamp)
     const dt = Math.min(.05, (stamp - last) / 1000)
     last = stamp
     if (!sampled) sampled = stamp

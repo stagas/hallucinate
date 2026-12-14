@@ -10,7 +10,7 @@ Follow the lawn down to the beach to change into swimwear in your outfit colours
 
 Walk or run into one of the three large beach balls outside the club doors to send it into the air. Swimmers can volley them back toward shore. Each player simulates the flight locally. Players send hits and joining guests receive displaced dancers and current ball positions and velocities. Balls bounce off dancers where they moved. Every five seconds the server sends a 17-byte checksum message. A client that detects drift requests the affected balls or the displaced dancers. The server saves their positions and motion in `beach-balls.sqlite` under `PARTY_STORAGE`. They pause when the last player leaves and resume when someone returns.
 
-The venue sits 2.6 metres above the sea. [src/island.ts](src/island.ts) defines the centre, lawn radius, waterline and swim limit in metres. Keep all stage and furniture footprints inside the flat lawn when moving them.
+The venue sits 2.6 metres above the sea. [src/island.ts](src/island.ts) defines the shoreline with a closed curve through world coordinates. The beach extends 13 metres inland and the swim limit follows the nearest stretch of coast. Keep all stage and furniture footprints inside the flat lawn when moving them.
 
 ## Move the outdoor stage
 

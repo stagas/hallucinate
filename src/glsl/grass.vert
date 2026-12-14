@@ -3,12 +3,12 @@ precision highp float;
 layout(location=0) in vec4 root;
 layout(location=1) in vec4 shape;
 layout(location=2) in vec2 origin;
+layout(location=3) in vec3 coast;
 uniform vec3 eye;
 uniform vec2 right;
 uniform mat4 viewProjection;
 uniform float reach;
 uniform float patchSize;
-uniform vec2 lawn;
 uniform vec3 feet;
 out vec3 color;
 #include "./grass.glsl"
@@ -18,9 +18,9 @@ void main() {
   vec2 shift = mat2(.381,.232,-.146,.312) * origin;
   vec2 p = origin + patchSize * fract(root.xy + shift);
   float d = distance(eye, vec3(p.x,0.,p.y));
-  float shore = distance(p,vec2(0.,lawn.x));
+  float shore = coast.z + dot(coast.xy,p-origin-patchSize*.5);
   // All three corners share a root. Skip only fully collapsed blades.
-  if (d >= reach || shore >= lawn.y) {
+  if (d >= reach || shore >= 0.) {
     gl_Position = vec4(2.,2.,2.,1.);
     return;
   }
@@ -28,7 +28,7 @@ void main() {
   vec4 light = grassLight(p);
   vec2 growth = textureLod(meadow, p * turfScale, 0.).gb;
   vec2 wind = grassWind(p);
-  fade *= 1. - smoothstep(lawn.y - 2.4, lawn.y, shore);
+  fade *= 1. - smoothstep(-2.4, 0., shore);
   float size = fade * light.a * (.67 + .68*growth.x);
   float tip = 1. - abs(shape.w);
   vec2 away = p - feet.xz;

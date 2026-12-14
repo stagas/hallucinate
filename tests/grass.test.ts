@@ -5,7 +5,7 @@ import { createCameraMatrix, updateCameraMatrix } from '../src/camera-matrix.ts'
 import { kiosk, lounges, rugHalf } from '../src/courtyard.ts'
 import { buildGrassField } from '../src/grass-field.ts'
 import { danceWear } from '../src/grass-paths.ts'
-import { grassLayers, visiblePatches } from '../src/grass.ts'
+import { grassLayers, patchStride, visiblePatches } from '../src/grass.ts'
 import { danceFan, deckFront, stageLocal, stagePoint } from '../src/open-air.ts'
 import { rotateTree, tree, uplights } from '../src/tree-site.ts'
 import { anchors } from '../src/tree-swing.ts'
@@ -153,10 +153,10 @@ test('grass patches stay anchored in the world and drop out with distance and el
   const camera = createCameraMatrix()
   function patches(eye: Vec3, reach: number) {
     updateCameraMatrix(camera, eye, [0, 0, 5], 1366, 768)
-    const offsets = new Float32Array(1024)
+    const offsets = new Float32Array(512 * patchStride)
     const count = visiblePatches(camera, eye, reach, offsets)
     const result = new Set<string>()
-    for (let i = 0; i < count; i++) result.add(offsets[i * 2] + ',' + offsets[i * 2 + 1])
+    for (let i = 0; i < count; i++) result.add(offsets[i * patchStride] + ',' + offsets[i * patchStride + 1])
     expect(result.size).toBe(count)
     return result
   }

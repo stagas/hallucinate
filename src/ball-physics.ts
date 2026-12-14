@@ -3,12 +3,12 @@ import { ballInterval, ballRadius as r, type BallState as Ball, initialBallPosit
 import { hall } from './berghain.ts'
 import { characterHeight } from './character-data.ts'
 import { kiosk, seatingGroups, yardSolids } from './courtyard.ts'
-import { beachRadius, islandSurface, islandZ, seaLevel, shoreRadius, worldLimit } from './island.ts'
+import { beachHeight, beachWidth, inSea, seaLevel, shoreDistance, swimLimit } from './island.ts'
 import { clamp } from './math.ts'
 import { stageBoxes, stageFrame, stagePoint } from './open-air.ts'
 import { rock } from './rock.ts'
 import { anchors } from './tree-swing.ts'
-import type { Player } from './types.ts'
+import type { Player, Point } from './types.ts'
 import { washroom } from './washroom.ts'
 import { roundProps } from './yard-obstacles.ts'
 
@@ -188,17 +188,18 @@ function obstacles(ball: Ball, grid: Grid) {
   }
 }
 
+const outward: Point = [0, 0]
 function terrain(ball: Ball) {
   const [x, y, z] = ball.position
-  const dz = z - islandZ, d2 = x * x + dz * dz
-  if (d2 <= beachRadius ** 2) {
+  const d = shoreDistance(x, z, outward)
+  if (d <= -beachWidth) {
     if (y < r) reflect(ball, 0, 1, 0, r - y)
     return
   }
-  const d = Math.sqrt(d2)
-  if (d >= shoreRadius) {
-    if (d > worldLimit - r) reflect(ball, -x / d, 0, -dz / d, d - worldLimit + r)
-    const depth = Math.min(1, (d - shoreRadius) / 1.5)
+  const nx = outward[0], nz = outward[1]
+  if (d >= 0) {
+    if (d > swimLimit - r) reflect(ball, -nx, 0, -nz, d - swimLimit + r)
+    const depth = Math.min(1, d / 1.5)
     const phase = ball.wave = (ball.wave ?? d) + 2.15 * dt
     const swell = Math.sin(phase)
     const level = seaLevel + r - depth * (.42 - .06 * swell)
@@ -208,20 +209,20 @@ function terrain(ball: Ball) {
       // Keep a little shoreward momentum through the last shallow metre.
       const v = ball.velocity
       if (v[1] < .3) {
-        const current = (.42 + .19 * swell) / d
-        v[0] += (-x * current - v[0]) * .08
-        v[2] += (-dz * current - v[2]) * .08
+        const current = .42 + .19 * swell
+        v[0] += (-nx * current - v[0]) * .08
+        v[2] += (-nz * current - v[2]) * .08
         ball.active = true
       }
     }
     return
   }
   // Normal of the same cubic profile as the sand mesh.
-  const t = (d - beachRadius) / (shoreRadius - beachRadius)
-  const slope = -seaLevel * 6 * t * (1 - t) / (shoreRadius - beachRadius)
+  const t = 1 + d / beachWidth
+  const slope = -seaLevel * 6 * t * (1 - t) / beachWidth
   const ny = 1 / Math.sqrt(1 + slope * slope)
-  const overlap = r - (y - islandSurface(x, z)) * ny
-  if (overlap > 0) reflect(ball, x / d * slope * ny, ny, dz / d * slope * ny, overlap)
+  const overlap = r - (y - beachHeight(d)) * ny
+  if (overlap > 0) reflect(ball, nx * slope * ny, ny, nz * slope * ny, overlap)
 }
 
 function collide(a: Ball, b: Ball) {
@@ -271,7 +272,7 @@ export function stepBeachBalls(balls: Ball[], steps = 3, world = seededBallGrid(
       // Several sloped contacts can balance the ball between dancers even
       // though no individual normal is flat enough to count as a floor.
       if (
-        position[1] > freeY && y < r + 1.5 && x * x + (z - islandZ) ** 2 < shoreRadius ** 2
+        position[1] > freeY && y < r + 1.5 && !inSea(x, z)
         && Math.abs(position[0] - x) + Math.abs(position[1] - y) + Math.abs(position[2] - z) < .0008
         && Math.abs(velocity[0]) + Math.abs(velocity[1]) + Math.abs(velocity[2]) < .23
       ) {

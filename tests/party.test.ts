@@ -20,7 +20,7 @@ import { crowdContact, staffForBars } from '../src/crowd-motion.ts'
 import { danceCount, danceFormat } from '../src/dance-assets.ts'
 import { createDancerBatch, createDancerClip, type DancerBatch } from '../src/dancer-batch.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from '../src/door-protocol.ts'
-import { islandZ, seaLevel, wadingDepth } from '../src/island.ts'
+import { islandZ, limitToIsland, seaLevel, swimLimit, wadingDepth } from '../src/island.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import {
   decodeLeave,
@@ -39,7 +39,7 @@ import {
   waterPacket
 } from '../src/protocol.ts'
 import { anchors, swing } from '../src/tree-swing.ts'
-import { floorAt, inside, orbitDistance, screen, seats, stageFront, stageTop, worldLimit } from '../src/venue.ts'
+import { floorAt, inside, orbitDistance, screen, seats, stageFront, stageTop } from '../src/venue.ts'
 import { stalls, taps } from '../src/washroom.ts'
 import { ballRepair, createSharedCrowd, crowdBit, crowdHash, crowdPacket, crowdSnapshot, encodeNudges, repairRequest } from '../src/world-sync.ts'
 
@@ -389,25 +389,25 @@ test('a guest can move outside and nearby pushes reach current and arriving gues
   }
 })
 
-test('peers receive negative swim heights and the server enforces the circular limit even on a diagonal', async () => {
+test('peers receive negative swim heights and the server enforces the offshore limit on a diagonal', async () => {
   const guest = await joinRoom('Swimmer')
   const observer = await joinRoom('Observer')
   try {
-    const swim = (radius: number) => {
-      const d = radius * Math.SQRT1_2
+    const [x, z] = limitToIsland(150, islandZ + 150)
+    const swim = (offset: number) => {
       guest.socket.send(encodeClientMotion({
-        ...motion, x: sceneToProtocol(d), y: sceneToProtocol(islandZ + d),
+        ...motion, x: sceneToProtocol(x + offset), y: sceneToProtocol(z + offset),
         height: sceneToProtocol(seaLevel - wadingDepth + characterSoleHeight), moving: true, idleClipIndex: 0
       }))
     }
-    swim(worldLimit)
+    swim(0)
     const received = decodeServerMotion(await observer.take(S_MOTION))
     expect(received.height).toBe(sceneToProtocol(seaLevel - wadingDepth + characterSoleHeight))
     expect(received.moving).toBeTrue()
     const closed = new Promise<number>(resolve => {
       guest.socket.onclose = event => resolve(event.code)
     })
-    swim(worldLimit + .1)
+    swim(.1)
     expect(await closed).toBe(1008)
   } finally {
     guest.socket.close()
@@ -422,7 +422,7 @@ test('rejects unknown origins, incompatible clients and movement beyond the worl
   const code = new Promise<number>(resolve => {
     guest.socket.onclose = event => resolve(event.code)
   })
-  guest.socket.send(encodeClientMotion({ ...motion, y: sceneToProtocol(worldLimit + 1) }))
+  guest.socket.send(encodeClientMotion({ ...motion, y: sceneToProtocol(120 + swimLimit) }))
   expect(await code).toBe(1008)
 })
 

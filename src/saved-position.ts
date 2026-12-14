@@ -1,6 +1,7 @@
 import { buddha, onBuddhaLap } from './buddha.ts'
 import { characterSoleHeight } from './character-data.ts'
 import { yardSeats } from './courtyard.ts'
+import { limitToIsland } from './island.ts'
 import { nearestSwing } from './tree-swing.ts'
 import type { Player } from './types.ts'
 import { floorAt, seats, walkable } from './venue.ts'
@@ -12,8 +13,10 @@ export type SavedView = { yaw: number; pitch: number; zoom: number; previousZoom
 
 export function restorePosition(player: Player): { view?: SavedView } | undefined {
   try {
-    const { x, z, turn, seated, view } = JSON.parse(localStorage.getItem(key) ?? '{}')
-    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(turn) || !walkable(x, z)) return undefined
+    const { x: px, z: pz, turn, seated, view } = JSON.parse(localStorage.getItem(key) ?? '{}')
+    if (!Number.isFinite(px) || !Number.isFinite(pz) || !Number.isFinite(turn)) return undefined
+    const [x, z] = limitToIsland(px, pz)
+    if (!walkable(x, z)) return undefined
     const outdoor = seated === true && z > 0 ? yardSeats.find(s => s.position[0] === x && s.position[2] === z) : undefined
     const seat = outdoor?.position ?? (seated === true && seats.find(s => s[0] === x && s[2] === z))
     player.position[0] = x

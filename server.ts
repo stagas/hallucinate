@@ -33,7 +33,7 @@ import {
   waterPacket
 } from './src/protocol.ts'
 import { nearestSwing, onSwingArc } from './src/tree-swing.ts'
-import { islandDistanceSq, islandFloor, worldLimit } from './src/island.ts'
+import { islandFloor, shoreDistance, swimLimit } from './src/island.ts'
 import { indoors } from './src/venue.ts'
 import { fixtures, type Stall, stallAt, stalls, washroom } from './src/washroom.ts'
 
@@ -155,7 +155,7 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
       const [x, y, z] = ball.position
       const distance = Math.hypot(x - protocolToScene(state.x), z - protocolToScene(state.y))
       if (!ball.active || distance > 1.6 || Math.abs(y - protocolToScene(state.height)) > 2.9
-        || islandDistanceSq(x, z) > worldLimit ** 2 || y < islandFloor(x, z) || y > hall.height
+        || shoreDistance(x, z) > swimLimit || y < islandFloor(x, z) || y > hall.height
         || Math.hypot(...ball.velocity) > 10 || Math.abs(ball.wave ?? 0) > 1e8) throw new Error('Invalid ball contact')
       updates.set(i, ball)
     })
@@ -251,7 +251,7 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
   const px = protocolToScene(packet.x), pz = protocolToScene(packet.y)
   // Motion packets round each horizontal component to the nearest centimetre.
   if (
-    islandDistanceSq(px, pz) > (worldLimit + .008) ** 2
+    shoreDistance(px, pz) > swimLimit + .008
     || packet.height < sceneToProtocol(islandFloor(px, pz)) || packet.height > sceneToProtocol(hall.height) || packet.idleClipIndex > danceCount
     || packet.jetpackFlight !== 'ground'
     || packet.seatedPose && packet.seatedPose !== 'bench' && packet.seatedPose !== 'chair' && packet.seatedPose !== 'swing'

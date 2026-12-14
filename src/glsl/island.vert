@@ -1,10 +1,12 @@
 #version 300 es
 precision highp float;
-layout(location=0) in vec3 point;
+layout(location=0) in vec4 point;
 uniform mat4 viewProjection;
 out vec3 world;
+out float offshore;
 
 void main() {
-  world = point;
-  gl_Position = viewProjection * vec4(point, 1.);
+  world = point.xyz;
+  offshore = point.w;
+  gl_Position = viewProjection * vec4(world, 1.);
 }

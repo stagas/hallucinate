@@ -3,12 +3,29 @@ import { boundsInFrustum, type CameraMatrix, sameFrustum } from './camera-matrix
 import fragment from './glsl/grass.frag'
 import vertex from './glsl/grass.vert'
 import type { buildGrassField } from './grass-field.ts'
-import { beachRadius, islandDistanceSq, islandZ } from './island.ts'
+import type { buildIsland } from './island-mesh.ts'
+import { beachWidth, shoreDistance } from './island.ts'
 import { seededRandom } from './math.ts'
-import type { Vec3 } from './types.ts'
+import type { Point, Vec3 } from './types.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
 
 const patchSize = 2
+export const patchStride = 5
+// Shared by all three blade densities. Evaluate a patch's shoreline tangent
+// only once, when it first enters the frustum.
+const coast = new Map<number, { distance: number; nx: number; nz: number }>()
+const outward: Point = [0, 0]
+function patchCoast(u: number, v: number) {
+  const key = u + v * 512
+  let patch = coast.get(key)
+  if (!patch) {
+    const distance = shoreDistance(u + patchSize / 2, v + patchSize / 2, outward) + beachWidth
+    patch = { distance, nx: outward[0], nz: outward[1] }
+    coast.set(key, patch)
+  }
+  return patch
+}
+
 // Each layer adds tufts between the previous layer's blades. The per-blade
 // fade finishes before its patch can leave the draw list.
 export const grassLayers = [
@@ -50,18 +67,22 @@ export function visiblePatches(camera: CameraMatrix, eye: Vec3, reach: number, o
     for (let u = Math.floor((x - reach) / patchSize) * patchSize; u < x + reach; u += patchSize) {
       const dx = Math.max(0, u - x, x - u - patchSize)
       if (dx * dx + dz * dz >= range) continue
-      if (islandDistanceSq(u + patchSize / 2, v + patchSize / 2) > (beachRadius + patchSize) ** 2) continue
       if (!boundsInFrustum(camera.frustum, u - .8, 0, v - .8, u + patchSize + .8, .5, v + patchSize + .8)) continue
+      const { distance, nx, nz } = patchCoast(u, v)
+      if (distance > patchSize) continue
       offsets[count++] = u
       offsets[count++] = v
+      offsets[count++] = nx
+      offsets[count++] = nz
+      offsets[count++] = distance
     }
   }
-  return count / 2
+  return count / patchStride
 }
 
 export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgram, signal: AbortSignal) {
   const worker = new Worker(new URL('./grass-worker.ts', import.meta.url), { type: 'module' })
-  const field = new Promise<ReturnType<typeof buildGrassField>>((resolve, reject) => {
+  const terrain = new Promise<{ field: ReturnType<typeof buildGrassField>; mesh: ReturnType<typeof buildIsland> }>((resolve, reject) => {
     worker.onmessage = event => resolve(event.data)
     worker.onerror = event => reject(new Error(event.message))
     signal.addEventListener('abort', () => reject(signal.reason), { once: true })
@@ -70,7 +91,6 @@ export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgr
   const u = (name: string) => programUniformLocation(gl, program, name)
   gl.useProgram(program)
   gl.uniform1f(u('patchSize'), patchSize)
-  gl.uniform2f(u('lawn'), islandZ, beachRadius)
   const batches = grassLayers.map(({ cells, reach }) => {
     const vao = gl.createVertexArray()
     gl.bindVertexArray(vao)
@@ -83,15 +103,18 @@ export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgr
     }
     const instances = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, instances)
-    const offsets = new Float32Array(2 * (Math.ceil(reach * 2 / patchSize) + 1) ** 2)
+    const offsets = new Float32Array(patchStride * (Math.ceil(reach * 2 / patchSize) + 1) ** 2)
     gl.bufferData(gl.ARRAY_BUFFER, offsets.byteLength, gl.DYNAMIC_DRAW)
     gl.enableVertexAttribArray(2)
-    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 8, 0)
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, patchStride * 4, 0)
     gl.vertexAttribDivisor(2, 1)
+    gl.enableVertexAttribArray(3)
+    gl.vertexAttribPointer(3, 3, gl.FLOAT, false, patchStride * 4, 8)
+    gl.vertexAttribDivisor(3, 1)
     return { vao, instances, offsets, reach, count: patch.length / 8, patches: 0 }
   })
   gl.bindVertexArray(null)
-  const { tile, size, map, width, height, texelsPerMeter } = await field
+  const { field: { tile, size, map, width, height, texelsPerMeter }, mesh } = await terrain
   for (const shader of [ground, program]) {
     gl.useProgram(shader)
     const location = (name: string) => programUniformLocation(gl, shader, name)
@@ -114,7 +137,7 @@ export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgr
   // remain live in the shader, even with no instance uploads.
   const lastPlanes = new Float64Array(24)
   let lastX = NaN, lastY = NaN, lastZ = NaN
-  return (camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3) => {
+  function grass(camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3) {
     gl.activeTexture(gl.TEXTURE2)
     gl.bindTexture(gl.TEXTURE_2D, lighting)
     gl.activeTexture(gl.TEXTURE1)
@@ -143,9 +166,10 @@ export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgr
       gl.bindVertexArray(vao)
       if (changed) {
         gl.bindBuffer(gl.ARRAY_BUFFER, instances)
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, offsets, 0, batch.patches * 2)
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, offsets, 0, batch.patches * patchStride)
       }
       gl.drawArraysInstanced(gl.TRIANGLES, 0, count, batch.patches)
     }
   }
+  return { grass, mesh }
 }
