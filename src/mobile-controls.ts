@@ -1,5 +1,6 @@
 import { queryElement } from './dom-query.ts'
 import { touchInput } from './input.ts'
+import { bubblesHeld, foamHeld } from './protocol.ts'
 
 export const mobileActionSymbols = { interact: '×', jump: '△' }
 
@@ -38,6 +39,10 @@ const controlArt = `
       <path id="mobile-stick-notch" d="M80 9 V15"/>
       <path id="mobile-action-x" d="M44 44 L84 84 M84 44 L44 84"/>
       <path id="mobile-action-triangle" d="M64 37 L90 83 H38 Z"/>
+      <g id="mobile-action-bubbles">
+        <circle cx="52" cy="73" r="20"/><circle cx="79" cy="43" r="12"/><circle cx="89" cy="81" r="6"/>
+      </g>
+      <path id="mobile-action-foam" d="M45 89a14 14 0 0 1-2-28a21 21 0 0 1 41-1a15 15 0 0 1-1 29Z M37 41l-3-4 M91 37l4-4 M63 27v-3"/>
     </defs>
   </svg>`
 
@@ -54,7 +59,7 @@ function directionCue(direction: number) {
   </div>`
 }
 
-function createActionButton(symbol: 'x' | 'triangle', key: string, label: string) {
+function createActionButton(symbol: 'x' | 'triangle' | 'bubbles' | 'foam', key: string, label: string) {
   const button = document.createElement('button')
   button.type = 'button'
   button.className = 'mobile-action pointer-events-auto relative cursor-pointer touch-none select-none rounded-full border-0 bg-transparent p-0'
@@ -81,7 +86,7 @@ const captureEndEvents = ['pointerup', 'pointercancel', 'lostpointercapture'] as
 export function createMobileControls(
   left: HTMLElement,
   right: HTMLElement,
-  actions: { enabled: () => boolean; interact: () => void; startJumping: () => void },
+  actions: { enabled: () => boolean; interact: () => void; startJumping: () => void; spray: (mask: number, held: boolean) => void },
   signal: AbortSignal
 ) {
   const listen = { signal }
@@ -109,10 +114,12 @@ export function createMobileControls(
 
   const buttons = document.createElement('div')
   buttons.id = 'mobile-actions'
-  buttons.className = 'mb-2 mt-3 flex items-center gap-3 [&[hidden]]:hidden'
+  buttons.className = 'mb-2 mt-3 grid grid-cols-2 place-items-center gap-3 [&[hidden]]:hidden'
+  const bubbles = createActionButton('bubbles', 'C', 'Blow bubbles')
+  const foam = createActionButton('foam', 'V', 'Throw foam')
   const interact = createActionButton('x', 'E', 'Interact')
   const jump = createActionButton('triangle', 'B', 'Jump or lift')
-  buttons.append(interact, jump)
+  buttons.append(bubbles, foam, interact, jump)
   right.append(buttons)
 
   let stickPointer: number | undefined
@@ -217,7 +224,7 @@ export function createMobileControls(
     }, listen)
   }
 
-  function bindAction(button: HTMLButtonElement, activate: () => void, setHeld?: (held: boolean) => void) {
+  function bindAction(button: HTMLButtonElement, activate?: () => void, setHeld?: (held: boolean) => void) {
     let pointer: number | undefined
     function release() {
       if (pointer === undefined) return
@@ -234,10 +241,13 @@ export function createMobileControls(
       pointer = event.pointerId
       button.classList.add('pressed')
       setHeld?.(true)
-      activate()
+      activate?.()
     }, listen)
     button.addEventListener('click', event => {
-      if (event.detail === 0 && actions.enabled()) activate()
+      if (event.detail !== 0 || !actions.enabled()) return
+      setHeld?.(true)
+      activate?.()
+      setHeld?.(false)
     }, listen)
     for (const type of captureEndEvents) {
       button.addEventListener(type, event => {
@@ -251,10 +261,14 @@ export function createMobileControls(
   const releaseJump = bindAction(jump, () => actions.startJumping(), held => {
     touchInput.jumpHeld = held
   })
+  const releaseBubbles = bindAction(bubbles, undefined, held => actions.spray(bubblesHeld, held))
+  const releaseFoam = bindAction(foam, undefined, held => actions.spray(foamHeld, held))
   function reset() {
     resetStick()
     releaseInteract()
     releaseJump()
+    releaseBubbles()
+    releaseFoam()
   }
 
   const coarsePointer = matchMedia('(pointer: coarse)')

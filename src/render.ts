@@ -8,7 +8,7 @@ import { createBerghainEffects } from './berghain-effects.ts'
 import { createClubFixtures } from './berghain-lighting.ts'
 import { clubMirrorRadius, hall, mirrorCenter } from './berghain.ts'
 import { createBuddha } from './buddha-render.ts'
-import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
+import { boundsInFrustum, type CameraMatrix, type Frustum } from './camera-matrix.ts'
 import { createCharacterArtwork, prepareCharacterArtwork } from './character-artwork.ts'
 import { loadCharacterAssets, prepareHairMeshes } from './character-assets.ts'
 import { createCharacterDances } from './character-dances.ts'
@@ -31,6 +31,8 @@ import hairFragment from './glsl/studio-hair.frag'
 import { backdropVertex, marquee } from './marquee.ts'
 import { buildOpenAirStage } from './open-air-mesh.ts'
 import { openAirPlacement, openAirScreen, stageFrame } from './open-air.ts'
+import { createSprayRenderer } from './spray-render.ts'
+import type { Sprays } from './sprays.ts'
 import { createTree, treeUniforms } from './tree.ts'
 import type { HairRenderMesh, Player, Vec3 } from './types.ts'
 import { indoors, interior, screen } from './venue.ts'
@@ -55,6 +57,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   const effects = createBerghainEffects(gl)
   const landscape = createExterior(gl, effects.texture, signal)
   const drawBalls = createBallRenderer(gl)
+  const drawSprays = createSprayRenderer(gl)
   const doors = createBerghainDoors(gl)
   const fixtures = createClubFixtures()
   const studio = createAvatarStudio(gl)
@@ -117,7 +120,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   gl.uniform1i(room.uniform('menu'), 1)
   gl.uniform1f(room.uniform('menuSize'), tileSize)
   gl.uniform4f(room.uniform('mirror'), ...mirrorCenter, clubMirrorRadius)
-  const mode = body.uniform('avatarSurfaceMode')
+  const mode = body.uniform('avatarSurfaceMode'), dancerOffset = body.uniform('dancerOffset')
   const visible: Player[] = [], activeHair: HairRenderMesh[] = []
   const [{ rig }, { meshes }, drawTree, drawYard, exterior, drawBuddha] = await Promise.all([
     assets, hair, tree, courtyard, landscape, statue, artwork.ready, clips
@@ -137,9 +140,11 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     preview = false,
     item?: CharacterPreviewItem,
     exteriorVisible = false,
-    stageTime = songTime
+    stageTime = songTime,
+    sprays?: Sprays,
+    frustum?: Frustum
   ) {
-    const data = draw(character, players, eye, time, songTime, preview, item, stageTime)
+    const data = draw(character, players, eye, time, songTime, preview, item, stageTime, sprays, frustum)
     if (item) fitAvatarThumbnail(matrix, data.vertices)
     body.use(matrix, songTime, eye, preview)
     gl.uniform1i(body.uniform('steady'), Number(steady))
@@ -152,7 +157,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     gl.uniform1i(mode, 2)
     for (const batch of data.batches) {
       let drawBatch = dancerBuffers.get(batch)
-      if (!drawBatch) dancerBuffers.set(batch, drawBatch = createDancerBuffer(gl))
+      if (!drawBatch) dancerBuffers.set(batch, drawBatch = createDancerBuffer(gl, dancerOffset))
       drawBatch(batch)
     }
     if (data.boxes.length) {
@@ -160,7 +165,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       uploadFloatBuffer(gl, instances, data.boxes)
       drawCharacterBoxes(gl, boxArray, geometry.count, data.boxes.length / 17, 0)
     }
-    updateHairInstances(gl, hairGpu, data.hair, undefined, activeHair)
+    updateHairInstances(gl, hairGpu, data.hair, undefined, activeHair, undefined, frustum)
     hairPass.use(matrix, songTime, eye, preview)
     gl.uniform1i(hairPass.uniform('steady'), Number(steady))
     gl.uniform1i(hairPass.uniform('exteriorVisible'), Number(exteriorVisible))
@@ -208,6 +213,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       throughDoor: boolean,
       swings: readonly { angle: number }[],
       balls: readonly VisibleBall[],
+      sprays: Sprays,
+      dt: number,
       stallDoors: ReturnType<typeof createStallDoors>,
       water: WaterRuns
     ) {
@@ -272,7 +279,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       }
       if (turns) doors(matrix, turns, eye, .63, !showRoom)
       // Let opaque dancers occlude the more expensive mirror reflections.
-      people(matrix, eye, player, visible, time, songTime, reduced, false, undefined, outside || throughDoor, stageTime)
+      people(matrix, eye, player, visible, time, songTime, reduced, false, undefined, outside || throughDoor, stageTime, sprays, frustum)
+      // The current pose supplies both tips, including the first frame of a tap.
+      sprays.update(dt, player)
       if (showStage) {
         gl.useProgram(stage.program)
         gl.bindVertexArray(stageArray)
@@ -284,18 +293,20 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
         gl.disable(gl.BLEND)
         effects.outdoor(camera, eye, stageTime, reduced)
       }
-      if (!showRoom) return
-      room.use(matrix, songTime, eye)
-      gl.uniform1i(room.uniform('steady'), Number(reduced))
-      gl.uniform3f(room.uniform('screen'), screen.half, screen.bottom, screen.top)
-      gl.uniform1i(room.uniform('playing'), Number(playing === 'club'))
-      gl.activeTexture(gl.TEXTURE1)
-      gl.bindTexture(gl.TEXTURE_2D, menu)
-      gl.activeTexture(gl.TEXTURE0)
-      gl.bindTexture(gl.TEXTURE_2D, title)
-      gl.bindVertexArray(roomArray)
-      gl.drawArrays(gl.TRIANGLES, 0, interior.length / 11)
-      effects.draw(hall, camera, eye, songTime, lights)
+      if (showRoom) {
+        room.use(matrix, songTime, eye)
+        gl.uniform1i(room.uniform('steady'), Number(reduced))
+        gl.uniform3f(room.uniform('screen'), screen.half, screen.bottom, screen.top)
+        gl.uniform1i(room.uniform('playing'), Number(playing === 'club'))
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, menu)
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, title)
+        gl.bindVertexArray(roomArray)
+        gl.drawArrays(gl.TRIANGLES, 0, interior.length / 11)
+        effects.draw(hall, camera, eye, songTime, lights)
+      }
+      drawSprays(camera, sprays)
     }
   }
 }

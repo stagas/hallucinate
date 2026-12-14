@@ -1,3 +1,4 @@
+import { bubblesHeld, foamHeld } from './protocol.ts'
 import type { Vec3 } from './types.ts'
 
 export const touchInput = { move: [0, 0, 0] as Vec3, jumpHeld: false }
@@ -78,10 +79,12 @@ export function bindKeyboardInput(
     keys: Set<string>
     startJumping: () => void
     interact: () => void
+    spray: (mask: number, held: boolean) => void
     enabled: () => boolean
     signal: AbortSignal
   }
 ) {
+  const sprayKey = (code: string) => code === 'KeyC' ? bubblesHeld : code === 'KeyV' ? foamHeld : 0
   window.addEventListener('keydown', event => {
     if (!options.enabled() || isFormField(event.target)) return
     const code = event.code
@@ -90,6 +93,11 @@ export function bindKeyboardInput(
     if (code === 'Space' && !spaceJump) return
     if (spaceJump) event.preventDefault()
     if (event.repeat) return
+    const spray = sprayKey(code)
+    if (spray) {
+      if (!event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) options.spray(spray, true)
+      return
+    }
 
     options.keys.add(code)
     if (spaceJump || code === 'KeyB') options.startJumping()
@@ -97,11 +105,15 @@ export function bindKeyboardInput(
   }, { signal: options.signal })
 
   window.addEventListener('focusin', event => {
-    if (isFormField(event.target)) options.keys.clear()
+    if (isFormField(event.target)) {
+      options.keys.clear()
+      options.spray(bubblesHeld | foamHeld, false)
+    }
   }, { signal: options.signal })
 
   window.addEventListener('keyup', event => {
-    if (isFormField(event.target)) return
+    const spray = sprayKey(event.code)
+    if (spray) options.spray(spray, false)
     options.keys.delete(event.code)
   }, { signal: options.signal })
 

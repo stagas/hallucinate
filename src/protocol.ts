@@ -13,10 +13,10 @@ export const waterPacket = 16
 
 export const roomCount = 1
 export const positionScale = 100
-export const protocolVersion = 63
+export const protocolVersion = 64
 
 const angleScale = 256 / (Math.PI * 2)
-const motionSize = 14
+const motionSize = 15
 const spawnSize = motionSize + styleFields.length + 2
 const flightModes: JetpackFlight[] = ['ground', 'airborne', 'thrust', 'sputter']
 const seatedPoses: readonly SeatedPose[] = ['bench', 'chair', 'sleeping', 'dining', 'cross-legged', 'knees-up', 'side-sit', 'leaning-back', 'swing']
@@ -34,6 +34,7 @@ export type MotionPacket = {
   jumpTime?: number
   jumpHeld?: boolean
   seatedPose?: SeatedPose
+  spray?: number
   style?: PlayerStyle
 }
 
@@ -56,6 +57,13 @@ export function angleToProtocol(angle: number) {
 
 export function protocolToAngle(angle: number) {
   return angle / angleScale
+}
+
+// Camera aim is independent of the avatar's facing direction. Keep the two
+// hold flags and 64 aim directions together in one byte.
+export const bubblesHeld = 1, foamHeld = 2
+export function sprayCode(held: number, turn: number) {
+  return held ? ((Math.round(turn * angleScale / 4) * 4) & 252) | held : 0
 }
 
 export function decodeMoveInput(moving: boolean, angle: number): Vec3 {
@@ -217,6 +225,7 @@ function writeMotion(view: DataView, offset: number, packet: MotionPacket) {
   const jump = packet.jumpTime === undefined ? 0 : 1 + Math.round(packet.jumpTime / jumpDuration * 126)
   view.setUint8(offset + 12, jump | (packet.jumpHeld ? 128 : 0))
   view.setUint8(offset + 13, packet.seatedPose === undefined ? 0 : seatedPoses.indexOf(packet.seatedPose) + 1)
+  view.setUint8(offset + 14, packet.spray ?? 0)
   const style = packet.style
   if (style) {
     for (let index = 0; index < styleFields.length; index++) view.setUint8(offset + motionSize + index, style[styleFields[index]])
@@ -239,7 +248,8 @@ function readMotion(view: DataView, offset: number): MotionPacket {
     idleClipIndex: state >> 3,
     jumpTime: jump ? (jump - 1) / 126 * jumpDuration : undefined,
     jumpHeld: (jumpState & 128) !== 0 || undefined,
-    seatedPose: seatedPoses[seat - 1]
+    seatedPose: seatedPoses[seat - 1],
+    spray: view.getUint8(offset + 14) || undefined
   }
 }
 

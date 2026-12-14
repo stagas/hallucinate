@@ -22,15 +22,19 @@ void berghainBeams() {
   vec2 patternUv = effectData.xy;
   float light = effectData.z, hazeAmount = effectData.w, strobeId = effectFlat.x;
   vec3 beamWorldPosition = effectVector;
-  vec3 beamNormal = normalize(cross(dFdx(beamWorldPosition), dFdy(beamWorldPosition)));
-  float incidence = abs(dot(beamNormal, normalize(beamEye - beamWorldPosition)));
   bool laser = strobeId < 0.0;
   vec3 color = effectFlat.yzw;
   float density = 1.0;
 
   if (hazeAmount > 0.5) {
-    density = laser ? 0.62 + 0.38 * smokeDensity(patternUv, strobeId)
-      : smokeDensity(patternUv, strobeId) * smoothstep(0.0, 0.42, incidence);
+    float smoke = smokeDensity(patternUv, strobeId);
+    if (laser) {
+      density = 0.62 + 0.38 * smoke;
+    } else {
+      vec3 beamNormal = normalize(cross(dFdx(beamWorldPosition), dFdy(beamWorldPosition)));
+      float incidence = abs(dot(beamNormal, normalize(beamEye - beamWorldPosition)));
+      density = smoke * smoothstep(0.0, 0.42, incidence);
+    }
   }
 
   if (effectMode == 2) {

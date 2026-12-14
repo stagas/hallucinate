@@ -48,6 +48,12 @@ void berghainBeams() {
     color = strobeId == -4.0 ? vec3(0.05, 1.0, 0.17) : clubFixtureColor(-strobeId);
     strobe = 0.86 + 0.14 * sin(time * 6.0);
   }
+  // These factors are constant over the entire cone or floor pool. A dark
+  // strobe and a pool suspended in the sky contribute zero to both blend channels.
+  if (strobe == 0.0 || (pool > 0.5 && poolStrength == 0.0)) {
+    gl_Position = vec4(2.,2.,2.,1.);
+    return;
+  }
   if (paint.w < 0.5 && laser) strobe *= 0.55;
   effectData = vec4(paint.xy, glow * instanceMeta.z * strobe, paint.w);
   effectVector = position;

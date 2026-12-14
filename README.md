@@ -39,6 +39,7 @@ For a production build run `bun run build` then `bun start`. Bun serves the enti
 | Walk to a point | Click the floor | Tap the floor |
 | Orbit and zoom | Drag and scroll | Drag and pinch |
 | Jump | Space or B | Triangle |
+| Blow bubbles / throw foam | Hold C / V, orbit to aim | Hold the bubbles / foam button |
 | Next dance, sit or stand at a stool, sofa or the tree swing | E | Cross |
 | Previous, toggle or next dance | Bottom controls | Bottom controls |
 | Avatar and nickname | Click portrait | Portrait |
@@ -67,7 +68,7 @@ Set `ADMIN_PASSWORD` in the project root `.env` and restart Bun to require a pas
 
 * `bun test` exercises real Bun sockets, protocol validation, chat, movement, appearance updates and SQLite persistence in a temporary directory.
 * `bun run test:browser` builds and launches a temporary production server and installed Google Chrome. It uses a desktop and a touch-emulated phone. The default run blocks the external YouTube script so it can also test the failure path.
-* `bun run bench` adds two 360-frame samples on a single 1366×768 desktop after the second client leaves. Use `STAGE=open-air` to run the browser checks or benchmark at the outdoor stage. Set GUESTS=24 to simulate 24 dancing WebSocket guests and LIVE_MUSIC=1 to allow YouTube requests. The output includes whether the video wall was visible at the end of each sample. Set SHOTS to an existing directory for screenshots.
+* `bun run bench` adds two 360-frame samples on a single 1366×768 desktop after the second client leaves. Use `STAGE=open-air` to run the browser checks or benchmark at the outdoor stage. The outdoor benchmark also measures a 4.2-second run through the crowd while jumping and firing bubbles and foam. It reports frames over 25 ms and outgoing crowd nudge packets. Set GUESTS=24 to simulate 24 dancing WebSocket guests and LIVE_MUSIC=1 to allow YouTube requests. The output includes whether the video wall was visible at the end of each sample. Set SHOTS to an existing directory for screenshots.
 
 Use `?fps` to see frame rate and internal resolution. Adaptive Economy is enabled by default and saved in this browser. Turn it off in Settings for full device resolution. When enabled it caps the framebuffer at about 1.05 million pixels, reduces resolution under sustained load down to 65% of that starting scale, and recovers when there is headroom. `?fps&native` starts at full resolution for comparisons. The renderer uses full-detail avatars at every distance, instanced body parts and indexed crowd meshes shared between dance samples. Closed doors let the renderer skip drawing the indoor crowd and beams when the camera is outside. The windows use the same fixture data and song clock, even beyond earshot.
 

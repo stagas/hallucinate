@@ -1,3 +1,4 @@
+import type { Frustum } from './camera-matrix.ts'
 import type { CrowdBoxBatch } from './crowd-boxes.ts'
 import { indoors } from './venue.ts'
 import { sink, washroom } from './washroom.ts'
@@ -25,7 +26,6 @@ import type { VertexWriter } from './character-geometry.ts'
 import {
   addCharacterBox,
   addCharacterQuad,
-  appendVertexWriter,
   characterBoxBottom,
   characterMaterial,
   characterSurfaceMaterial,
@@ -38,6 +38,7 @@ import { addJetpack, setJetpackArmPose, setJetpackLegPose } from './character-je
 import { jumpEndSpeed, landingBlendDuration } from './character-jump.ts'
 import { calfKneeHeight, characterHead, characterParts, characterPoseJoints, characterPoseJointSet, hairScale } from './character-parts.ts'
 import { placeCharacterPose, sampleBasePose, sampleCharacterPose, sampleClipPose, sampleStandingPose } from './character-rig.ts'
+import { drawSprayer, poseSprayArm } from './character-sprayers.ts'
 import { hasShavedSides } from './character-street-hair.ts'
 import { addStroller } from './character-stroller.ts'
 import {
@@ -57,9 +58,10 @@ import {
   swimwearFor
 } from './character-style.ts'
 import { danceCount, danceFps } from './dance-assets.ts'
-import { createDancerBatch, type DancerBatch } from './dancer-batch.ts'
+import { createDancerBatch, createDancerClip, cullDancers, type DancerBatch } from './dancer-batch.ts'
 import { beachRadius, islandDistanceSq, wadingDepth } from './island.ts'
 import { add, cross, dot, lengthSq, lerpVec3, mix, normalize, scale, setVec3, smoothstep, subtract } from './math.ts'
+import type { SprayPose, Sprays } from './sprays.ts'
 import { swing, swingAngle } from './tree-swing.ts'
 import type {
   CharacterAnimationMode,
@@ -305,7 +307,8 @@ function addRenderedCharacter(
   player: CharacterInput,
   options: BuildOptions,
   pose: Vec3[],
-  local: boolean
+  local: boolean,
+  spray?: SprayPose
 ) {
   const style = player.resolvedStyle ?? resolvePlayerStyle(player.style)
   const jewelry = player.style.accessoryIndex & jewelryMask
@@ -383,6 +386,14 @@ function addRenderedCharacter(
       setPoint(armBasis.front, ...normalize(cross(armBasis.side, spine)))
     } else updateDanceArmBasis(pose, armBasis)
   }
+  if (spray) {
+    for (let i = 0; i < arms.length; i++) {
+      const hand = i === 0 ? spray.foam : spray.bubble
+      if (!hand.weight) continue
+      const [arm, forearm, wrist] = arms[i]
+      poseSprayArm(pose[arm], pose[forearm], pose[wrist], armBasis?.side ?? turn.side, spray.angle, i === 0, hand.weight, options.time)
+    }
+  }
 
   const crossedLap = player.seated && seatPose === 'bench' && style.female
   const lapFloor = player.seated && (player.picnic || crossedLap) ? player.position[1] : undefined
@@ -425,6 +436,14 @@ function addRenderedCharacter(
       jewelry,
       fittedSkirt
     )
+    if (spray && part.forearm) {
+      const left = part.sideIndex === 0
+      const hand = left ? spray.foam : spray.bubble
+      if (hand.weight > .01) {
+        const { a, b } = part.endpoints
+        drawSprayer(target, boxInstances, a, b, hand, spray.angle, left)
+      }
+    }
   }
   if (style.bottomMode === 'skirt' && (!item || item === 'bottom')) {
     addCharacterSkirt(garments, pose, style, options.light, local, false, undefined, false, fittedSkirt)
@@ -604,8 +623,11 @@ function renderPose(
   let pose: Vec3[]
   if (clip) pose = sampleSeatedPose(clip, time, target ?? [], player, rig)
   else if (player.ledge) pose = hangCharacterPose(rig, player.ledge, avatarAge(player.style).size, target)
-  else if (dance && clubTime !== undefined) pose = sampleClubDance(dance, clubClipTime(clubTime, player.idleClipIndex), target ?? [])
-  else if (dance) pose = dancePose(dance, Math.max(0, time - (player.danceStartedAt ?? 0)), target ?? [])
+  else if (dance && clubTime !== undefined) {
+    const sample = sampleClubDance(dance, clubClipTime(clubTime, player.idleClipIndex))
+    // Only transitions edit the local pose. Placement writes to a separate buffer.
+    pose = transition ? copyDancePoints(sample, transition.pose) : sample
+  } else if (dance) pose = dancePose(dance, Math.max(0, time - (player.danceStartedAt ?? 0)), target ?? [])
   else {
     const sample = relative
       ? { position, turn, mode: player.mode, modeTime: player.modeTime, motionBlend: player.motionBlend, idleClipIndex: player.idleClipIndex }
@@ -877,15 +899,14 @@ function clubClipTime(time: number, index: number) {
 
 const clubSamples = new WeakMap<Int16Array, { time: number; pose: Vec3[] }>()
 
-function sampleClubDance(clip: Int16Array, time: number, target: Vec3[]) {
+function sampleClubDance(clip: Int16Array, time: number) {
   let sample = clubSamples.get(clip)
   if (!sample) clubSamples.set(clip, sample = { time: -1, pose: [] })
   if (time !== sample.time) {
     dancePose(clip, time, sample.pose)
     sample.time = time
   }
-  // Running blends and transitions need a private copy.
-  return copyDancePoints(sample.pose, target)
+  return sample.pose
 }
 
 function copyDancePoints(source: Vec3[], target: Vec3[]) {
@@ -1994,7 +2015,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
   const live = createDancerBatch()
   const { vertices, boxes, hair } = live
   const garments = new GarmentPoseBatch()
-  const crowdBatches = new Map<number, DancerBatch>()
+  const crowdBatches = new Map<number, ReturnType<typeof createDancerClip>>()
   const activeBatches: DancerBatch[] = []
   const transitions = new WeakMap<CharacterInput, PoseTransition>()
   const bases = new WeakMap<CharacterInput, SampledPose>()
@@ -2009,7 +2030,9 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
     songTime: number,
     studio = false,
     previewItem?: CharacterPreviewItem,
-    stageTime = songTime
+    stageTime = songTime,
+    sprays?: Sprays,
+    frustum?: Frustum
   ) => {
     const options: BuildOptions = {
       rig,
@@ -2029,6 +2052,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
       return !indoors(actor.position[0], actor.position[2])
     }
     function drawActor(actor: CharacterInput, batch: DancerBatch, local = false) {
+      const spray = !studio && !actor.crowdDancer ? sprays?.pose(actor) : undefined
       const dance = characterDance(actor, options)
       const walking = actor.mode === 'walk'
       let base: SampledPose | undefined
@@ -2061,7 +2085,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
       const pose = renderPose(rig, time, actor, base, undefined, points, 0, transition, dance, atStage(actor) ? stageTime : songTime)
       if (local && studio) standForFitting(pose, actor.position, actor.turn)
       const model = transition?.seatFrom ? { ...actor, position: transition.position, turn: transition.turn } : actor
-      addRenderedCharacter(batch.vertices, batch.boxes, batch.hair, model, options, pose, local)
+      addRenderedCharacter(batch.vertices, batch.boxes, batch.hair, model, options, pose, local, spray)
       if (actor.dog) {
         addLeashedDog(batch.vertices, batch.boxes, undefined, actor.dog, model, actor.resolvedStyle ?? resolvePlayerStyle(actor.style), pose, options, local)
       }
@@ -2074,7 +2098,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
         // Identical clips at the two stages advance on different song clocks.
         const key = atStage(actor) ? -actor.idleClipIndex : actor.idleClipIndex
         let batch = crowdBatches.get(key)
-        if (!batch) crowdBatches.set(key, batch = createDancerBatch())
+        if (!batch) crowdBatches.set(key, batch = createDancerClip())
         batch.actors.push(actor)
         continue
       }
@@ -2083,13 +2107,11 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
     if (vertices.length) activeBatches.push(live)
     for (const [key, batch] of crowdBatches) {
       if (!batch.actors.length) continue
-      activeBatches.push(batch)
       const index = Math.abs(key)
-      if (batch.begin(clubClipTime(key < 0 ? stageTime : songTime, index), dances[index] ?? options.crowdDanceFallback)) {
-        for (const actor of batch.actors) drawActor(actor, batch)
-      }
-      appendVertexWriter(boxes, batch.boxes)
-      appendVertexWriter(hair, batch.hair)
+      const sample = clubClipTime(key < 0 ? stageTime : songTime, index)
+      const clip = dances[index] ?? options.crowdDanceFallback
+      if (frustum && clip) cullDancers(batch.actors, frustum, sampleClubDance(clip, sample))
+      if (batch.actors.length) batch.prepare(sample, clip, drawActor, live, activeBatches)
     }
     return { batches: activeBatches, vertices: vertexWriterData(vertices), boxes: vertexWriterData(boxes), hair: vertexWriterData(hair) }
   }

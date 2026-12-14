@@ -6,3 +6,4 @@ storage/
 !.env.example
 *.log
 party.tar.gz
+trace.json

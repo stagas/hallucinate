@@ -15,6 +15,7 @@ layout(location = 8) in float boxMaterial;
 
 uniform mat4 viewProjection;
 uniform vec3 worldEye;
+uniform vec3 dancerOffset;
 uniform highp int avatarSurfaceMode;
 out vec3 baseColor;
 out vec2 patternUv;
@@ -36,6 +37,7 @@ void main() {
     patternUv = vec2(0.0);
     floorHeight = 0.0;
   } else {
+    point += dancerOffset;
     normalPosition = avatarSurfaceMode >= 2 ? point : point - worldEye;
     baseColor = colorOrBoxShade;
     light = glowOrBoxStart.x;

@@ -455,6 +455,7 @@ export async function start() {
     const opening = controls.hinges.opening(hall)
     const openAir = video.update(player.position)
     if (designer.active) {
+      network.sprays.update(dt, player)
       video.hide()
       renderer.design(designer, stamp * .001)
     } else {
@@ -485,6 +486,8 @@ export async function start() {
         throughDoor,
         network.swings,
         network.balls,
+        network.sprays,
+        dt,
         controls.stallDoors,
         controls.restroom.water
       )

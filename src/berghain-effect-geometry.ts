@@ -55,7 +55,8 @@ export function createClubSmokeMap(context: WebGL2RenderingContext) {
   const width = 128
   const height = 256
   const texture = context.createTexture()
-  const data = new Uint8Array(width * height * 4)
+  // All consumers sample the same scalar noise in the red channel.
+  const data = new Uint8Array(width * height)
   const fade = (value: number) => value * value * (3 - 2 * value)
   const random = (x: number, y: number, seed: number) => {
     const value = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123
@@ -90,12 +91,7 @@ export function createClubSmokeMap(context: WebGL2RenderingContext) {
       const cloud = noise(x, y, 4, 8, 1) * 0.5 + noise(x, y, 8, 16, 2) * 0.32 + noise(x, y, 16, 32, 3) * 0.18
       const soft = clamp((cloud - 0.22) / 0.78, 0, 1)
       const value = Math.floor((0.32 + soft * 0.68) * 255)
-      const index = (y * width + x) * 4
-
-      data[index] = value
-      data[index + 1] = value
-      data[index + 2] = value
-      data[index + 3] = 255
+      data[y * width + x] = value
     }
   }
 
@@ -104,7 +100,7 @@ export function createClubSmokeMap(context: WebGL2RenderingContext) {
   context.texParameteri(context.TEXTURE_2D, context.TEXTURE_MAG_FILTER, context.LINEAR)
   context.texParameteri(context.TEXTURE_2D, context.TEXTURE_WRAP_S, context.REPEAT)
   context.texParameteri(context.TEXTURE_2D, context.TEXTURE_WRAP_T, context.REPEAT)
-  context.texImage2D(context.TEXTURE_2D, 0, context.RGBA, width, height, 0, context.RGBA, context.UNSIGNED_BYTE, data)
+  context.texImage2D(context.TEXTURE_2D, 0, context.R8, width, height, 0, context.RED, context.UNSIGNED_BYTE, data)
 
   return texture
 }

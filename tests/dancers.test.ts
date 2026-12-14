@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test'
 import { createPlayer, partyDancers } from '../src/actors.ts'
+import { prepareHairMeshes } from '../src/character-assets.ts'
 import { characterSoleHeight } from '../src/character-data.ts'
 import { createPartyDraw } from '../src/character-draw.ts'
-import { bottomColors, defaultPlayerStyle } from '../src/character-style.ts'
+import { streetHairMeshes } from '../src/character-street-hair.ts'
+import { accessories, bottomColors, defaultPlayerStyle } from '../src/character-style.ts'
 import { danceCount, danceFormat, danceFps } from '../src/dance-assets.ts'
+import { createDancerBatch, createDancerBuffer, cullDancers } from '../src/dancer-batch.ts'
 import { testRig } from './character-rig.ts'
 
 test('nearby dancers have different tops, bottoms and clips throughout the venue', () => {
@@ -23,6 +26,152 @@ test('nearby dancers have different tops, bottoms and clips throughout the venue
       expect(a.idleClipIndex).not.toBe(b.idleClipIndex)
     }
   }
+})
+
+test('indexed hair preserves triangle order, hard edges and dye on every cut', async () => {
+  const packs = ['pants', 'skirt', 'modern'] as const
+  const { meshes } = await prepareHairMeshes([...packs])
+  const originals = packs.flatMap(pack => streetHairMeshes(pack, 0))
+  expect(meshes.length).toBe(originals.length)
+  for (const [index, original] of originals.entries()) {
+    const { indices, localTriangles, crownShading } = meshes[index]
+    if (!indices) throw new Error(`Missing hair indices for ${original.name}`)
+    expect(indices.length * 3).toBe(original.localTriangles.length)
+    expect(localTriangles.length).toBeLessThan(original.localTriangles.length)
+    // The rasterizer interpolates position but takes both flat varyings from corner 3.
+    expect(original.localTriangles.every((v, i) => v === localTriangles[indices[Math.floor(i / 3)] * 3 + i % 3])).toBeTrue()
+    expect(original.crownShading.every((v, i) => v === crownShading[indices[Math.floor(i / 12) * 3 + 2] * 4 + i % 4])).toBeTrue()
+  }
+})
+
+test('offscreen crowd bounds follow extended arms, camera turns and nudges', () => {
+  const actor = createPlayer(defaultPlayerStyle, [-1, 0, -1], 1)
+  const plane = new Float64Array([2, 0, 2, 0])
+  const actors = [actor]
+  cullDancers(actors, plane, [[0, 1, 0], [1, 1, 0]])
+  expect(actors).toHaveLength(1)
+  cullDancers(actors, plane, [[0, 1, 0]])
+  expect(actors).toHaveLength(0)
+  actor.position[0] += 1.5
+  actors.push(actor)
+  cullDancers(actors, plane, [[0, 1, 0]])
+  expect(actors).toHaveLength(1)
+  cullDancers(actors, new Float64Array([0, 0, 1, 0]), [[0, 1, 0]])
+  expect(actors).toHaveLength(0)
+})
+
+function recordDancerDraws() {
+  const calls: number[][] = [], uploads: number[] = [], types: number[] = []
+  let offset = [0, 0, 0]
+  const gl = {
+    UNSIGNED_SHORT: 0x1403,
+    UNSIGNED_INT: 0x1405,
+    createBuffer() {
+      return {}
+    },
+    createVertexArray() {
+      return {}
+    },
+    bindBuffer() {},
+    bindVertexArray() {},
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    uniform3f(_: unknown, x: number, y: number, z: number) {
+      offset = [x, y, z]
+    },
+    bufferData(_: unknown, data: Float32Array | Uint16Array | Uint32Array, _usage: number, _start: number, count: number) {
+      uploads.push(count * data.BYTES_PER_ELEMENT)
+    },
+    drawElements(_: unknown, count: number, type: number, start: number) {
+      types.push(type)
+      calls.push([start / (type === 0x1403 ? 2 : 4), count, ...offset])
+    }
+  } as unknown as WebGL2RenderingContext
+  return { calls, uploads, types, submit: createDancerBuffer(gl, null) }
+}
+
+test('dancer index width changes before the WebGL restart index can hide a triangle', () => {
+  const { submit, uploads, types } = recordDancerDraws()
+  const batch = createDancerBatch()
+  batch.vertices.data = new Float32Array(65538 * 11)
+  for (const count of [65535, 65538, 3]) {
+    batch.begin()
+    batch.vertices.length = count * 11
+    submit(batch)
+    expect(uploads.at(-1)).toBe(count * (count <= 65535 ? 2 : 4))
+  }
+  expect(types).toEqual([0x1403, 0x1405, 0x1403])
+})
+
+test('nudging and culling only change draw ranges and instance placement within a dance sample', async () => {
+  const bytes = Bun.gunzipSync(await Bun.file(new URL('../public' + danceFormat.path(1), import.meta.url)).bytes())
+  const dance = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2)
+  const rig = await testRig()
+  const hair = [{ index: 0, name: 'test', localTriangles: new Float32Array(), crownShading: new Float32Array() }]
+  const draw = createPartyDraw(rig, hair, [undefined, dance])
+  const player = createPlayer({ ...defaultPlayerStyle, hairIndex: 0 }, [0, characterSoleHeight, 28], 1)
+  const crowd = [0, 1, 2, 3].map(i => {
+    const actor = createPlayer({ ...defaultPlayerStyle, accessoryIndex: accessories.Glasses }, [i, characterSoleHeight, 30], i + 2)
+    actor.idleClipIndex = 1
+    actor.crowdDancer = true
+    return actor
+  })
+  const render = (actors = crowd) => draw(player, actors, [0, 2, 25], 1, 1)
+  const original = render()
+  const batch = original.batches[1], revision = batch.revision
+  const boxes = original.boxes.slice(), hairData = original.hair.slice()
+  expect(hairData.length).toBe(4 * 19)
+  expect(batch.boxes.length).toBeGreaterThan(0)
+
+  const { calls, uploads, submit } = recordDancerDraws()
+  submit(batch)
+  const count = calls[0][1]
+  expect(calls).toEqual([[0, count, 0, 0, 0]])
+  expect(count % 4).toBe(0)
+  const stride = count / 4
+  calls.length = uploads.length = 0
+
+  const [a, b, , d] = crowd
+  b.position[0] += .04
+  b.position[1] += .12
+  b.position[2] -= .07
+  const moved = render([a, b, d])
+  expect(moved.batches[1]).toBe(batch)
+  expect(batch.revision).toBe(revision)
+  expect(batch.partial).toBeTrue()
+  expect(batch.ranges.map(r => r.visible)).toEqual([true, true, false, true])
+  const r = batch.ranges[1]
+  expect(r.dx).toBeCloseTo(.04)
+  expect(r.dy).toBeCloseTo(.12)
+  expect(r.dz).toBeCloseTo(-.07)
+  submit(batch)
+  expect(uploads).toEqual([])
+  expect(calls).toEqual([
+    [0, stride, 0, 0, 0],
+    [stride, stride, r.dx, r.dy, r.dz],
+    [stride * 3, stride, 0, 0, 0]
+  ])
+
+  // A full rebuild at the new positions must place all accessories identically.
+  const reference = createPartyDraw(rig, hair, [undefined, dance])(player, [a, b, d], [0, 2, 25], 1, 1)
+  for (const key of ['boxes', 'hair'] as const) {
+    expect(moved[key].length).toBe(reference[key].length)
+    expect(moved[key].every((v, i) => Math.abs(v - reference[key][i]) < .00001)).toBeTrue()
+  }
+  b.position = [1, characterSoleHeight, 30]
+  const restored = render()
+  expect(batch.revision).toBe(revision)
+  expect(batch.partial).toBeFalse()
+  expect(restored.boxes).toEqual(boxes)
+  expect(restored.hair).toEqual(hairData)
+  submit(batch)
+  expect(calls.at(-1)).toEqual([0, count, 0, 0, 0])
+  expect(uploads).toEqual([])
+
+  // A new sample of this outfit only streams xyz and the head detail.
+  const next = draw(player, crowd, [0, 2, 25], 2, 2)
+  submit(next.batches[1])
+  expect(uploads).toEqual([batch.vertices.length / 11 * 16])
 })
 
 test('skirt hems stay bounded in wide dance stances and while lowering onto a seat', async () => {

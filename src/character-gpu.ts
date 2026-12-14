@@ -78,7 +78,7 @@ export function drawHairInstances(gl: WebGL2RenderingContext, mesh: HairRenderMe
     for (let i = 0; i < 6; i++) gl.vertexAttribPointer(i < 5 ? i + 1 : 7, 3, gl.FLOAT, false, 72, first * 72 + i * 12)
     mesh.first = first
   }
-  if (mesh.indexBuffer) gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, count)
+  if (mesh.indexBuffer) gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, count)
   else gl.drawArraysInstanced(gl.TRIANGLES, 0, mesh.count, count)
 }
 
@@ -127,7 +127,7 @@ export function drawCharacterHair(
           for (let location = 1; location <= 4; location++) gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 72, first * 72 + (location - 1) * 12)
           mesh.shadowFirst = first
         }
-        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, i - first)
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, i - first)
       }
       first = i + 1
     }

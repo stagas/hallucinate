@@ -62,6 +62,7 @@ type GarmentDraw = {
   headDetails: [offset: number, detail: number][]
   topology?: SurfaceTopology
   packedDetails?: Float32Array
+  pointEnds?: Uint32Array
 }
 type GarmentSection = { y: number; start: number; end: number; radial: boolean; flare: number; waistBlend: number; rear: number; stretch: number }
 type GarmentMesh = {
@@ -72,7 +73,7 @@ type GarmentMesh = {
   flatRings: boolean
   down: boolean
   head: boolean
-  destinations?: { ends: Uint32Array; offsets: Uint32Array; floatOffsets: Uint32Array }
+  destinations?: { ends: Uint32Array; floatOffsets: Uint32Array }
 }
 type GarmentJoint = { center: Vec3; axis: Vec3; across: Vec3; height: number }
 const garmentAlong: Vec3 = [0, 0, 0], garmentAxis: Vec3 = [0, 0, 0], garmentRight: Vec3 = [0, 0, 0], garmentForward: Vec3 = [0, 0, 0]
@@ -456,13 +457,11 @@ function garmentDestinations(template: GarmentMesh) {
     ends[point] = total
     total += count
   }
-  const offsets = new Uint32Array(total)
+  const floatOffsets = new Uint32Array(total)
   for (let corner = 0; corner < positionOffsets.length; corner++) {
-    offsets[ends[positionOffsets[corner] / 3]++] = corner
+    floatOffsets[ends[positionOffsets[corner] / 3]++] = corner * 11
   }
-  // The scatter loops want float indices; packed garments keep reading the corner indices in offsets.
-  const floatOffsets = offsets.map(corner => corner * 11)
-  return template.destinations = { ends, offsets, floatOffsets }
+  return template.destinations = { ends, floatOffsets }
 }
 
 export function drawGarment(
@@ -560,16 +559,15 @@ function writePackedGarment(
   thighStretch: Vec3 | undefined
 ) {
   const { coordinates, sections, draw } = template
-  const { ends, offsets } = garmentDestinations(template)
-  const details = draw.packedDetails
-  if (!details) throw new Error('Packed garment without packed details')
+  const { pointEnds: ends, packedDetails: details } = draw
+  if (!details || !ends) throw new Error('Packed garment without indexed points')
   const first = target.length / 11 * 4
   const pose = reservePackedPose(target, first + details.length * 4)
   const [rightX, rightY, rightZ] = garmentRight, [frontX, frontY, frontZ] = garmentForward
   const [alongX, alongY, alongZ] = garmentAlong
   const [originX, originY, originZ] = a
   let corner = 0
-  // Scatter each transformed point straight into the upload layout.
+  // Sequential writes avoid a second lookup and random stores for every corner.
   for (const section of sections) {
     const { y, start, end } = section
     const atJoint = joint && jointSide && jointForward && y === joint.height
@@ -596,13 +594,13 @@ function writePackedGarment(
       if (corner === stop) continue
       const across = coordinates[i], depth = coordinates[i + 1]
       const x = cx + rx * across + fx * depth, y = cy + ry * across + fy * depth, z = cz + rz * across + fz * depth
-      for (; corner < stop; corner++) {
-        const index = offsets[corner], at = first + index * 4
+      do {
+        const at = first + corner * 4
         pose[at] = x
         pose[at + 1] = y
         pose[at + 2] = z
-        pose[at + 3] = details[index]
-      }
+        pose[at + 3] = details[corner]
+      } while (++corner < stop)
     }
   }
   const headDetails = draw.headDetails
@@ -1135,8 +1133,6 @@ function indexGarmentDraw(draw: GarmentDraw, faces: Face[], points: number, corn
           originals[index] = corner
           next[index] = first[point]
           first[point] = index
-          const detail = details?.get(at + 10)
-          if (detail !== undefined) headDetails.push([index * 11 + 10, detail])
         }
         indices[out + i] = index
       }
@@ -1150,13 +1146,27 @@ function indexGarmentDraw(draw: GarmentDraw, faces: Face[], points: number, corn
     }
     const vertices = new Float32Array(vertexCount * 11), positionOffsets = new Uint32Array(vertexCount)
     const packedDetails = new Float32Array(vertexCount)
-    for (let i = 0; i < vertexCount; i++) {
-      const original = originals[i]
-      for (let j = 3; j < 11; j++) vertices[i * 11 + j] = draw.vertices[original * 11 + j]
-      positionOffsets[i] = draw.positionOffsets[original]
-      packedDetails[i] = vertices[i * 11 + 10]
+    // Keep every copy of a point together (UV seams, paint and face shading).
+    // Reuse the linked list as the old-to-new remap once each point is consumed.
+    const pointEnds = new Uint32Array(points)
+    let slot = 0
+    for (let point = 0; point < points; point++) {
+      let index = first[point]
+      while (index >= 0) {
+        const original = originals[index], at = original * 11
+        const detail = details?.get(at + 10)
+        if (detail !== undefined) headDetails.push([slot * 11 + 10, detail])
+        for (let j = 3; j < 11; j++) vertices[slot * 11 + j] = draw.vertices[at + j]
+        positionOffsets[slot] = point * 3
+        packedDetails[slot] = vertices[slot * 11 + 10]
+        const following = next[index]
+        next[index] = slot++
+        index = following
+      }
+      pointEnds[point] = slot
     }
-    return { vertices, positionOffsets, headDetails, topology: { indices, vertexCount }, packedDetails }
+    for (let i = 0; i < indexCount; i++) indices[i] = next[indices[i]]
+    return { vertices, positionOffsets, headDetails, topology: { indices, vertexCount }, packedDetails, pointEnds }
   } finally {
     garmentIndexScratch.release(originals)
     garmentIndexScratch.release(next)

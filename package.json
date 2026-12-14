@@ -17,8 +17,7 @@
     "bench": "BENCH=1 bun run test:browser"
   },
   "dependencies": {
-    "fflate": "^0.8.2",
-    "meshoptimizer": "^1.0.0"
+    "fflate": "^0.8.2"
   },
   "devDependencies": {
     "@dprint/typescript": "^0.104.2",

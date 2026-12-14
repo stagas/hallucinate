@@ -18,7 +18,7 @@ import { C_CHAT, C_NICKNAME, decodeChatMessage, decodeNickname, encodeClientChat
 import { berghainPlaybackRoute, type ClubPlayback } from '../src/club-playback.ts'
 import { crowdContact, staffForBars } from '../src/crowd-motion.ts'
 import { danceCount, danceFormat } from '../src/dance-assets.ts'
-import { createDancerBatch } from '../src/dancer-batch.ts'
+import { createDancerBatch, createDancerClip, type DancerBatch } from '../src/dancer-batch.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from '../src/door-protocol.ts'
 import { islandZ, seaLevel, wadingDepth } from '../src/island.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
@@ -35,6 +35,7 @@ import {
   S_ROOM_STATE,
   S_SPAWN,
   sceneToProtocol,
+  sprayCode,
   waterPacket
 } from '../src/protocol.ts'
 import { anchors, swing } from '../src/tree-swing.ts'
@@ -101,6 +102,27 @@ async function schedule() {
   expect(response.status).toBe(200)
   return await response.json() as ClubPlayback
 }
+
+test('spray buttons and camera direction reach peers and late joiners independently of pose', async () => {
+  const a = await joinRoom('Sprayer'), b = await joinRoom('Observer')
+  try {
+    const spray = sprayCode(3, -Math.PI / 2)
+    a.socket.send(encodeClientMotion({ ...motion, spray, seatedPose: 'bench' }))
+    const update = decodeServerMotion(await b.take(S_MOTION))
+    expect(update.spray).toBe(spray)
+    expect(update.angle).toBe(motion.angle)
+    expect(update.seatedPose).toBe('bench')
+    const c = await joinRoom('Arrival')
+    try {
+      expect(c.state.players.find(p => p.id === a.state.selfId)?.spray).toBe(spray)
+      a.socket.send(encodeClientMotion(motion))
+      expect(decodeServerMotion(await c.take(S_MOTION)).spray).toBeUndefined()
+    } finally { c.socket.close() }
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})
 
 test('only the peer receives the contact and neither socket receives flight updates', async () => {
   const player = await joinRoom('Player'), peer = await joinRoom('Spectator')
@@ -475,19 +497,36 @@ test('a speaker can hide the player without pulling the camera in', () => {
   expect(floorAt(x, target[2] + insideSpeaker, .1)).toBe(0)
 })
 
-test('dancers entering view replace the previous meshes even within the same dance sample', () => {
+test('dancers entering view only build missing poses until the sample or animation changes', () => {
   const [first, second] = createCrowd()
-  const batch = createDancerBatch()
-  const clip = new Int16Array(1)
-  batch.actors.push(first)
-  expect(batch.begin(1, clip)).toBeTrue()
-  expect(batch.begin(1, clip)).toBeFalse()
-  batch.actors[0] = second
-  expect(batch.begin(1, clip)).toBeTrue()
-  expect(batch.begin(1, new Int16Array(1))).toBeTrue()
-  expect(batch.begin(2, clip)).toBeTrue()
-  expect(batch.begin()).toBeTrue()
-  expect(batch.begin()).toBeTrue()
+  const clip = createDancerClip(), live = createDancerBatch()
+  const animation = new Int16Array(1)
+  const active: DancerBatch[] = []
+  function prepare(time = 1, dance = animation) {
+    const built: number[] = []
+    active.length = 0
+    clip.prepare(time, dance, actor => built.push(actor.seed), live, active)
+    return built
+  }
+  clip.actors.push(first)
+  expect(prepare()).toEqual([first.seed])
+  const original = active[0]
+  clip.actors[0] = second
+  expect(prepare()).toEqual([second.seed])
+  expect(active).toHaveLength(1)
+  expect(active[0]).not.toBe(original)
+  clip.actors.push(first)
+  expect(prepare()).toEqual([])
+  expect(active).toHaveLength(2)
+  expect(active[0]).toBe(original)
+  expect(prepare(1, new Int16Array(1))).toEqual([second.seed, first.seed])
+  expect(active).toHaveLength(1)
+  expect(prepare(2)).toEqual([second.seed, first.seed])
+  expect(prepare(2)).toEqual([])
+  const revision = live.revision
+  live.begin()
+  live.begin()
+  expect(live.revision).toBe(revision + 2)
 })
 
 test('the entrance bisects the facade and the indoor bars mirror each other', () => {

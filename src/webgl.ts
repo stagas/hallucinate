@@ -189,7 +189,7 @@ export function uploadStaticBuffer(
   gl: WebGL2RenderingContext,
   signal: AbortSignal,
   buffer: WebGLBuffer,
-  data: Uint8Array | Float32Array | Uint32Array,
+  data: Uint8Array | Float32Array | Uint16Array | Uint32Array,
   priority: number,
   uploadBytes: number,
   label = 'static buffer'

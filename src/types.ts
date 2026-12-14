@@ -215,6 +215,7 @@ export type HairRenderMesh = {
   vertexBuffer: WebGLBuffer
   instanceBuffer: WebGLBuffer
   indexBuffer?: WebGLBuffer
+  indexType: number
   count: number
   instanceCount: number
   instances: NumberBufferCache & { length: number; dirtyStart: number; dirtyEnd: number }

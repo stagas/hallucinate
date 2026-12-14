@@ -40,6 +40,7 @@ import {
   type ServerMotionPacket,
   waterPacket
 } from './protocol.ts'
+import { createSprays } from './sprays.ts'
 import { anchors, createTreeSwing, nearestSwing } from './tree-swing.ts'
 import type { Player, Vec3 } from './types.ts'
 import { type Fixture, fixtures, stallAt } from './washroom.ts'
@@ -64,6 +65,8 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
   const swings = anchors.map(createTreeSwing)
   const shared = createSharedCrowd(crowd)
   const beach = createLocalBalls(shared.world)
+  const sprays = createSprays()
+  let localSpray = 0
   const pending = new Set<number>()
   let lastNudge = -Infinity, repairCrowd = false
   const encode = createClientMotionEncoder()
@@ -95,12 +98,13 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       idleClipIndex: local.idleClipIndex,
       jetpackFlight: 'ground',
       seatedPose: local.seated ? local.seatPose : undefined,
+      spray: localSpray,
       style: !previous || sentStyle !== local.style ? local.style : undefined
     }
     if (
       previous && !packet.style && packet.x === previous.x && packet.y === previous.y && packet.height === previous.height
       && packet.moving === previous.moving && packet.angle === previous.angle && packet.jumpTime === previous.jumpTime
-      && packet.idleClipIndex === previous.idleClipIndex && packet.seatedPose === previous.seatedPose
+      && packet.idleClipIndex === previous.idleClipIndex && packet.seatedPose === previous.seatedPose && packet.spray === previous.spray
     ) return
     socket.send(encode(packet))
     previous = packet
@@ -143,6 +147,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       peer.seated = !!peer.seatPose
     }
     peer.idleClipIndex = packet.idleClipIndex
+    sprays.set(peer, packet.spray ?? 0)
   }
 
   function open() {
@@ -221,7 +226,10 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
         case S_LEAVE: {
           const id = decodeLeave(view)
           const peer = peers.get(id)
-          if (peer) { for (const swing of swings) swing.release(peer) }
+          if (peer) {
+            sprays.remove(peer)
+            for (const swing of swings) swing.release(peer)
+          }
           peers.delete(id)
           names.delete(id)
           events.leave(id)
@@ -242,6 +250,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       self = 0
       events.admin()
       for (const swing of swings) if (swing.rider) swing.release(swing.rider)
+      for (const peer of peers.values()) sprays.remove(peer)
       peers.clear()
       names.clear()
       events.status(0)
@@ -262,6 +271,19 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
     names,
     swings,
     balls: beach.balls,
+    sprays,
+    spray(code: number) {
+      if (code === localSpray) return
+      const toggled = (code ^ localSpray) & 3
+      localSpray = code
+      sprays.set(local, code)
+      // Send button edges even on a short tap or when pause stops the frame loop.
+      // Aim changes ride along at the ordinary movement cadence.
+      if (toggled) {
+        next = 0
+        send(performance.now())
+      }
+    },
     nudge(index: number) {
       if (!crowd[index].crowdDancer) return
       repairCrowd = false

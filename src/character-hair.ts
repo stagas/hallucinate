@@ -1,9 +1,10 @@
+import { boundsInFrustum, type Frustum } from './camera-matrix.ts'
 import { uploadFloatBuffer } from './character-gpu.ts'
 import type { HairMesh, HairRenderMesh, Vec3 } from './types.ts'
 import { indexVertexStream } from './vertex-indices.ts'
 import { scheduleGpuUpload, trackStartupUpload, uploadStaticBuffer } from './webgl.ts'
 
-export type HairRenderSource = HairMesh & { indices?: Uint32Array }
+export type HairRenderSource = HairMesh & { indices?: Uint16Array | Uint32Array }
 
 function createHairArrays(context: WebGL2RenderingContext, mesh: HairRenderSource): HairRenderMesh {
   const array = context.createVertexArray()
@@ -72,6 +73,7 @@ function createHairArrays(context: WebGL2RenderingContext, mesh: HairRenderSourc
     vertexBuffer,
     instanceBuffer,
     indexBuffer,
+    indexType: mesh.indices instanceof Uint16Array ? context.UNSIGNED_SHORT : context.UNSIGNED_INT,
     count: mesh.indices?.length ?? mesh.localTriangles.length / 3,
     instanceCount: 0,
     instances: { capacity: undefined, underusedSince: undefined, data: new Float32Array(0), length: 0, dirtyStart: Infinity, dirtyEnd: 0 }
@@ -101,7 +103,7 @@ function hairVertexData(mesh: HairRenderSource) {
   return packed
 }
 
-function uploadHairBuffer(gl: WebGL2RenderingContext, buffer: WebGLBuffer, data: Float32Array | Uint32Array) {
+function uploadHairBuffer(gl: WebGL2RenderingContext, buffer: WebGLBuffer, data: Float32Array | Uint16Array | Uint32Array) {
   gl.bindBuffer(gl.COPY_WRITE_BUFFER, buffer)
   gl.bufferData(gl.COPY_WRITE_BUFFER, data, gl.STATIC_DRAW)
   gl.bindBuffer(gl.COPY_WRITE_BUFFER, null)
@@ -216,13 +218,20 @@ export function createHairMeshSet(gl: WebGL2RenderingContext, signal: AbortSigna
 
 export type HairInstanceDraw = { mesh: HairRenderMesh; first: number }
 
+// The whole avatar needs a wide culling margin for arms and legs, but hair
+// is a rigid mesh. Project its local box through the actual head transform.
+function hairRadius(data: Float32Array, axis: number, extent: Vec3) {
+  return Math.abs(data[axis + 3]) * extent[0] + Math.abs(data[axis + 6]) * extent[1] + Math.abs(data[axis + 9]) * extent[2]
+}
+
 export function updateHairInstances(
   context: WebGL2RenderingContext,
   meshes: HairRenderMesh[],
   hairInstances: Float32Array,
   meshAt?: (index: number) => HairRenderMesh | undefined,
   activeMeshes?: HairRenderMesh[],
-  inspectionSlots?: Map<number, HairInstanceDraw | undefined>
+  inspectionSlots?: Map<number, HairInstanceDraw | undefined>,
+  frustum?: Frustum
 ) {
   let ready = true
   if (activeMeshes) activeMeshes.length = 0
@@ -246,6 +255,13 @@ export function updateHairInstances(
     if (!mesh) {
       ready = false
       continue
+    }
+    if (frustum) {
+      const x = hairInstances[i + 1], y = hairInstances[i + 2], z = hairInstances[i + 3]
+      const dx = hairRadius(hairInstances, i + 1, mesh.localExtent)
+      const dy = hairRadius(hairInstances, i + 2, mesh.localExtent)
+      const dz = hairRadius(hairInstances, i + 3, mesh.localExtent)
+      if (!boundsInFrustum(frustum, x - dx, y - dy, z - dz, x + dx, y + dy, z + dz)) continue
     }
     const instances = mesh.instances
     const offset = instances.length
@@ -292,13 +308,11 @@ export function updateHairInstances(
         last = instances.length
       }
       const { shadowBounds, localExtent } = mesh
-      const data = instances.data, extentX = localExtent[0], extentY = localExtent[1], extentZ = localExtent[2]
+      const data = instances.data
       for (let i = first, out = first / 18 * 6; i < last; i += 18, out += 6) {
         for (let axis = 0; axis < 3; axis++) {
           const center = data[i + axis]
-          const radius = Math.abs(data[i + 3 + axis]) * extentX
-            + Math.abs(data[i + 6 + axis]) * extentY
-            + Math.abs(data[i + 9 + axis]) * extentZ
+          const radius = hairRadius(data, i + axis, localExtent)
           shadowBounds[out + axis] = center - radius
           shadowBounds[out + 3 + axis] = center + radius
         }

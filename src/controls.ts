@@ -15,6 +15,7 @@ import { clamp, mix, smoothAngle, smoothstep } from './math.ts'
 import { createMobileControls } from './mobile-controls.ts'
 import { danceCenter, openAirPlacement, openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
 import { createPlayerMotion } from './player-motion.ts'
+import { sprayCode } from './protocol.ts'
 import type { SavedView } from './saved-position.ts'
 import { createSwingDoorPhysics } from './swing-doors.ts'
 import { type createTreeSwing, nearestSwing } from './tree-swing.ts'
@@ -32,6 +33,7 @@ export function createControls(
     peers: ReadonlyMap<number, Player>
     balls: readonly VisibleBall[]
     nudge: (index: number) => void
+    spray: (code: number) => void
     swings: ReturnType<typeof createTreeSwing>[]
     useWater: (index: number) => void
     muted: () => boolean
@@ -155,9 +157,15 @@ export function createControls(
     player.seated = false
     player.seatPose = undefined
   }
+  let held = 0
+  function spray(mask: number, down: boolean) {
+    held = down ? held | mask : held & ~mask
+    network.spray(sprayCode(held, yaw + Math.PI))
+  }
   function stopMoving() {
     movement.reset()
     keys.clear()
+    if (held) spray(held, false)
     mobile.reset()
     goal = undefined
   }
@@ -187,7 +195,7 @@ export function createControls(
     stand(true)
     motion.jump()
   }
-  const actions = { enabled, interact, startJumping }
+  const actions = { enabled, interact, startJumping, spray }
   const mobile = createMobileControls(left, right, actions, signal)
   bindKeyboardInput({ canvas, keys, signal, ...actions })
 
@@ -259,6 +267,9 @@ export function createControls(
     zoomBy(Math.exp(clamp(event.deltaY * units, -240, 240) * .0018))
   }, { passive: false, signal })
   window.addEventListener('blur', reset, { signal })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) reset()
+  }, { signal })
 
   function update(dt: number, dance: number) {
     const manual = !!seatView || pointers.size > 0 || yaw !== desiredYaw || pitch !== desiredPitch || zoom !== desiredZoom
@@ -397,6 +408,7 @@ export function createControls(
     if (firstFrame) focalScale = framing
     else if (focalScale !== framing) focalScale = filterCameraInput(focalScale, framing, 1 - Math.exp(-8 * dt))
     updateCameraMatrix(camera, eye, target, canvas.width, canvas.height, focalScale, indoors(eye[0], eye[2]) ? 125 : 600)
+    if (held) network.spray(sprayCode(held, Math.atan2(camera.forward[0], camera.forward[2])))
     firstFrame = false
     const action = airTime === undefined && restroom.prompt()
     if (action) return action

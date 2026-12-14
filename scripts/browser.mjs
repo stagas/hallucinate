@@ -8,6 +8,7 @@ import { streetLooks } from '../src/character-style.ts'
 import { C_NICKNAME, encodeClientChat } from '../src/chat-protocol.ts'
 import { stagePoint, stageYaw } from '../src/open-air.ts'
 import { angleToProtocol, encodeClientMotion, protocolVersion, sceneToProtocol } from '../src/protocol.ts'
+import { crowdPacket } from '../src/world-sync.ts'
 
 const openAir = process.env.STAGE === 'open-air'
 const store = mkdtempSync(join(tmpdir(), 'party-browser-'))
@@ -62,7 +63,9 @@ try {
     if (!process.env.LIVE_MUSIC) await page.route('https://www.youtube.com/**', route => route.abort())
     if (openAir) {
       const [x, , z] = stagePoint(0, 0, 30)
-      await page.addInitScript(position => localStorage.setItem('party-position', JSON.stringify(position)), { x, z, turn: stageYaw - Math.PI })
+      await page.addInitScript(position => {
+        localStorage.setItem('party-position', sessionStorage.getItem('bench-spawn') ?? JSON.stringify(position))
+      }, { x, z, turn: stageYaw - Math.PI })
     }
     let joined = false
     page.on('websocket', socket => {
@@ -237,21 +240,24 @@ try {
         return extension && gl.getParameter(extension.UNMASKED_RENDERER_WEBGL)
       })
     )
-    async function sample(label) {
-      const frameStats = await desktop.evaluate(async () => {
+    async function sample(label, durationMs = 0) {
+      const frameStats = await desktop.evaluate(async duration => {
         const canvas = document.querySelector('#scene')
-        const frames = []
-        for (let i = 0; i <= 360; i++) frames.push(await new Promise(resolve => requestAnimationFrame(resolve)))
+        const frames = [await new Promise(resolve => requestAnimationFrame(resolve))]
+        do {
+          frames.push(await new Promise(resolve => requestAnimationFrame(resolve)))
+        } while (duration ? frames.at(-1) - frames[0] < duration : frames.length <= 360)
         const deltas = frames.slice(1).map((t, i) => t - frames[i]).sort((a, b) => a - b)
         return {
           width: canvas.width,
           height: canvas.height,
           frames: deltas.length,
-          fps: +(360000 / (frames.at(-1) - frames[0])).toFixed(1),
-          p95ms: +deltas[341].toFixed(1),
+          fps: +(deltas.length * 1000 / (frames.at(-1) - frames[0])).toFixed(1),
+          p95ms: +deltas[Math.ceil(deltas.length * .95) - 1].toFixed(1),
+          over25ms: deltas.filter(ms => ms > 25).length,
           videoVisible: Array.from(document.querySelectorAll('#berghain-video-wall,#open-air-video-wall')).some(wall => wall.style.clipPath.startsWith('polygon'))
         }
-      })
+      }, durationMs)
       console.log(label, frameStats)
     }
     await snapshot(desktop, 'floor')
@@ -265,6 +271,26 @@ try {
     ])
     await desktop.keyboard.up('w')
     await snapshot(desktop, 'walk')
+    if (openAir) {
+      // Start from the same camera and travel for the same time even on slower GPUs.
+      const [x, , z] = stagePoint(.05, 0, 28.15)
+      await desktop.evaluate(position => sessionStorage.setItem('bench-spawn', JSON.stringify(position)), {
+        x, z, turn: stageYaw - Math.PI, view: { yaw: stageYaw, pitch: .164, zoom: 5.25 }
+      })
+      let nudgePackets = 0
+      desktop.on('websocket', socket => socket.on('framesent', ({ payload }) => {
+        if (payload[0] === crowdPacket) nudgePackets++
+      }))
+      await desktop.reload({ waitUntil: 'domcontentloaded' })
+      await desktop.waitForSelector('#hud:visible')
+      await desktop.waitForTimeout(3300)
+      const keys = ['c', 'v', 'w', 'Space']
+      for (const key of keys) await desktop.keyboard.down(key)
+      await sample('Jumping through the crowd with bubbles and foam', 4200)
+      for (const key of keys) await desktop.keyboard.up(key)
+      console.log('Crowd nudge packets', nudgePackets)
+      await snapshot(desktop, 'sprays')
+    }
     assert.deepEqual(errors, [])
   }
 } finally {

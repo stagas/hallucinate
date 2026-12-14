@@ -12,8 +12,8 @@ layout(location = 7) in vec3 instanceTipColor;
 
 uniform mat4 viewProjection;
 
-out vec3 shade;
-out vec3 fiberNormal;
+flat out vec3 shade;
+flat out vec3 fiberNormal;
 out vec3 worldPosition;
 
 

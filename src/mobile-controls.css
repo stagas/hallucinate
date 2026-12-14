@@ -94,6 +94,10 @@
 
 .mobile-action[data-symbol="x"] { color: #3e94ad; }
 .mobile-action[data-symbol="triangle"] { color: #459e78; }
+.mobile-action:is([data-symbol="bubbles"], [data-symbol="foam"]) {
+  width: calc(.78 * var(--mobile-action-size));
+  height: calc(.78 * var(--mobile-action-size));
+}
 .mobile-action:focus-visible { outline: 2px solid white; }
 
 .mobile-action:is(.pressed, :active) {
