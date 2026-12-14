@@ -64,9 +64,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 #messages { height: min(210px,32dvh); overflow: auto; overflow-wrap: anywhere; font-weight: 400; user-select: text; touch-action: pan-y }
 #messages:empty::after { content: "No messages yet. Say hi to everyone."; color: #a3a1b4; display: block; padding: 12px 0 }
 #messages li { margin: 8px 0 }
-#send { display: flex; align-items: center; border: var(--edge); border-radius: 9px; overflow: hidden; background: #fff1 }
-#message { padding: 10px; flex: 1; outline: none; min-width: 0; font-weight: 400; font-size: 16px }
-#send button { padding: 10px; color: var(--acid) }
+#join-chat { margin-top: 14px }
+#join-chat,#send { display: flex; align-items: center; border: var(--edge); border-radius: 9px; overflow: hidden; background: #fff1 }
+#chat-name,#message { padding: 10px; flex: 1; outline: none; min-width: 0; font-weight: 400; font-size: 16px }
+#join-chat button,#send button { padding: 10px; color: var(--acid) }
 #settings { margin: auto; width: min(370px,94dvw); max-height: 90dvh; padding: 22px; background: #12111b; color: white }
 #settings::backdrop { background: #03030ac9 }
 #settings form { float: right }

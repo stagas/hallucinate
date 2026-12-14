@@ -13,7 +13,7 @@ import { walkable } from '../src/venue.ts'
 
 test('the tree stands on the left when walking out, blocking movement and camera rays through its trunk', () => {
   const { x, z, radius } = tree
-  expect([x, z, tree.scale]).toEqual([16.5, 23.7, .7])
+  expect([x, z, tree.scale]).toEqual([21.5, 23.7, .7])
   expect(swing.pivot - swing.length).toBeCloseTo(.65)
   for (const seat of anchors) {
     expect(seat.turn).toBeCloseTo(Math.atan2(openAirPlacement.x - seat.x, openAirPlacement.z - seat.z), 5)

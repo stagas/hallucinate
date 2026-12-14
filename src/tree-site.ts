@@ -1,7 +1,7 @@
 import { openAirPlacement } from './open-air.ts'
 import type { Point } from './types.ts'
 
-const x = 16.5, z = 23.7, scale = .7
+const x = 21.5, z = 23.7, scale = .7
 // Aim from the suspension point on the low branch, offset from the trunk.
 export const branch = { x: -.05, z: -5.71, turn: Math.atan2(1.72, .30) }
 const dx = openAirPlacement.x - x, dz = openAirPlacement.z - z

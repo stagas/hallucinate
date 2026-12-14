@@ -2,7 +2,7 @@ import type { Point, Vec3 } from './types.ts'
 
 // World position of the screen and heading toward the audience, measured
 // from +Z toward +X. The entire stage uses this one coordinate frame.
-export const openAirPlacement = { x: -5, z: 54, yawDegrees: 180 }
+export const openAirPlacement = { x: 0, z: 54, yawDegrees: 180 }
 
 const { x, z, yawDegrees } = openAirPlacement
 export const stageYaw = yawDegrees * Math.PI / 180
@@ -22,10 +22,12 @@ export function stageDistanceSq(px: number, pz: number) {
 }
 
 export const openAirRange = 42
+const danceFront = 7, danceBack = 32
+export const danceCenter = stagePoint(0, 0, (danceFront + danceBack) / 2)
 export function onDanceFloor(px: number, pz: number) {
   if (stageDistanceSq(px, pz) > 40 ** 2) return false
   const [u, v] = stageLocal(px, pz)
-  return Math.abs(u) < 17 && v > 7 && v < 32
+  return Math.abs(u) < 17 && v > danceFront && v < danceBack
 }
 
 const half = 9.6, bottom = 3.2, top = bottom + half * 9 / 8

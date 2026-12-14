@@ -11,7 +11,7 @@ import { bonfire } from '../src/yard-obstacles.ts'
 const { x, z, radius } = bonfire
 
 test('each of the four couches seats three guests facing the fire with space to stand up', () => {
-  expect([x, z]).toEqual([34.3, 22.5])
+  expect([x, z]).toEqual([39.3, 22.5])
   const seats = yardSeats.filter(({ position: p }) => Math.hypot(p[0] - x, p[2] - z) < 5)
   expect(seats).toHaveLength(12)
   expect(fireLounge.turns).toHaveLength(4)

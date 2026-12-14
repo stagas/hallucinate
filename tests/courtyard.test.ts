@@ -27,9 +27,12 @@ test('all outdoor seats have a clear approach and face the table or the counter'
   const outdoor = lounges.filter(group => group.y === 0)
   expect(new Set(outdoor.map(group => group.style)).size).toBe(outdoor.length)
   expect(lounges.length - outdoor.length).toBe(2)
-  for (const { x, y, z, turns } of lounges) {
+  const purple = outdoor.find(group => group.style === 'rococo')!
+  expect([purple.x, purple.z]).toEqual([25.7, 41.7])
+  for (const { x, y, z, turns, style } of lounges) {
     const facing = y === kiosk.deck
       ? Math.atan2(0, kiosk.z - z)
+      : style === 'rococo' ? Math.atan2(-x, 34.5 - z)
       : Math.atan2(openAirPlacement.x - x, openAirPlacement.z - z)
     expect(turns).toHaveLength(3)
     expect(turns[0]).toBeCloseTo(facing)

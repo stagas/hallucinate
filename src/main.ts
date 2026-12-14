@@ -7,7 +7,7 @@ import { boundsInFrustum } from './camera-matrix.ts'
 import { characterSoleHeight } from './character-data.ts'
 import { readAvatarSettings, resolvePlayerStyle, saveAvatarSettings, streetLooks } from './character-style.ts'
 import { createChatBubbles, nicknameColor } from './chat-bubbles.ts'
-import { chatHistoryMax, type ChatMessage, normalizeChatText } from './chat-protocol.ts'
+import { chatHistoryMax, type ChatMessage, normalizeChatText, normalizeNickname } from './chat-protocol.ts'
 import { isEmojiOnly } from './chat-reactions.ts'
 import { createControls } from './controls.ts'
 import { staffForBars, updateStaff } from './crowd-motion.ts'
@@ -72,11 +72,43 @@ export async function start() {
     viewport.addEventListener('resize', keyboardInset, { signal })
     viewport.addEventListener('scroll', keyboardInset, { signal })
   }
+  const send = element<HTMLFormElement>('send')
+  const join = element<HTMLFormElement>('join-chat')
+  const chatName = element<HTMLInputElement>('chat-name')
+  // Older profiles saved the automatically generated name on first load.
+  let named = !/^Dancer [0-9]{4}$/.test(nickname) || localStorage.getItem('party-confirmed-name') === nickname
+  function saveName(name: string) {
+    localStorage.setItem('party-name', name)
+    localStorage.setItem('party-confirmed-name', name)
+    nickname = name
+    named = true
+    network.rename(name)
+  }
+  chatName.oninput = () => chatName.setCustomValidity('')
+  join.onsubmit = event => {
+    event.preventDefault()
+    let name: string
+    try {
+      name = normalizeNickname(chatName.value)
+    } catch {
+      chatName.setCustomValidity('Enter a nickname without angle brackets.')
+      chatName.reportValidity()
+      return
+    }
+    saveName(name)
+    showChat(true)
+  }
   function showChat(open: boolean) {
     panel.hidden = !open
     chatToggle.hidden = open
     chatToggle.setAttribute('aria-expanded', String(open))
     if (open) {
+      join.hidden = named
+      log.hidden = send.hidden = !named
+      if (!named) {
+        chatName.focus({ preventScroll: true })
+        return
+      }
       if (unread) unread.hidden = true
       log.scrollTop = log.scrollHeight
       message.focus({ preventScroll: true })
@@ -129,7 +161,6 @@ export async function start() {
       }
     }
   }, signal)
-  const send = element<HTMLFormElement>('send')
   message.onkeydown = event => {
     if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
     event.preventDefault()
@@ -137,7 +168,7 @@ export async function start() {
   }
   send.onsubmit = event => {
     event.preventDefault()
-    if (!message.value.trim()) return
+    if (!named || !message.value.trim()) return
     try {
       if (network.chat(normalizeChatText(message.value))) message.value = ''
     } catch {
@@ -170,10 +201,17 @@ export async function start() {
     canvas,
     player,
     crowd,
-    network,
+    {
+      ...network,
+      chat(text) {
+        if (named) return network.chat(text)
+        showChat(true)
+        return false
+      }
+    },
     element('player-controls'),
     element('destination-controls'),
-    () => !settings.open && !designer.active && document.activeElement !== message,
+    () => !settings.open && !designer.active && document.activeElement !== message && document.activeElement !== chatName,
     next,
     signal,
     restored?.view
@@ -191,9 +229,7 @@ export async function start() {
       showChat(false)
     },
     onNicknameChange(name) {
-      localStorage.setItem('party-name', name)
-      nickname = name
-      network.rename(name)
+      if (name !== nickname) saveName(name)
     },
     onChange(style) {
       player.style = style
@@ -223,7 +259,7 @@ export async function start() {
   window.addEventListener('keydown', event => {
     if (settings.open || designer.active || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
     if (event.key === 'Escape') showChat(false)
-    if (event.target === message) return
+    if (event.target === message || event.target === chatName) return
     if (event.code === 'KeyP') designer.open()
     if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault()

@@ -26,7 +26,7 @@ test('the packed Buddha decodes through the rig loader into indexed, unit-height
 
 test('guests reach the lap from around the base, face the entrance and stand clear', () => {
   const { x, z, turn, radius, seat } = buddha
-  expect([x, z]).toEqual([34.5, 37.1])
+  expect([x, z]).toEqual([39.5, 37.1])
   expect(turn).toBeCloseTo(Math.atan2(doorX - x, -z), 6)
   expect(seat.turn).toBe(turn)
   expect(buddha.height).toBeCloseTo(4.35)

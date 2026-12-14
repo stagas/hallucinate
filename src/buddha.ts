@@ -1,7 +1,7 @@
 import { doorX } from './berghain.ts'
 import type { Vec3 } from './types.ts'
 
-const x = 34.5, z = 37.1
+const x = 39.5, z = 37.1
 const turn = Math.atan2(doorX - x, -z)
 const sin = Math.sin(turn), cos = Math.cos(turn)
 const scale = 1.5

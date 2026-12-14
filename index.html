@@ -37,6 +37,10 @@
         </button>
         <div id="chat-window" class="surface" hidden>
           <div class="chat-header">Chat<button id="close-chat" aria-label="Close chat">×</button></div>
+          <form id="join-chat" hidden>
+            <input id="chat-name" aria-label="Choose a nickname" placeholder="Choose a nickname" maxlength="32" enterkeyhint="done" required>
+            <button type="submit">Join chat</button>
+          </form>
           <ol id="messages" role="log" aria-live="polite"></ol>
           <form id="send">
             <input id="message" aria-label="Message everyone" placeholder="Message everyone…" maxlength="120" autocomplete="off" enterkeyhint="send" required>

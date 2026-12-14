@@ -1,10 +1,10 @@
 import { buddha, onBuddhaLap } from './buddha.ts'
-import { openAirPlacement } from './open-air.ts'
+import { danceCenter, openAirPlacement } from './open-air.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { bonfire, nearProp } from './yard-obstacles.ts'
 
 // The origin is at the back of the pavilion. Local +X runs along the counter, local -Z opens toward world +X.
-export const kiosk = { x: -43, z: 31, deck: .12, half: 12.5, depth: 14.5, eaves: 4.65, peak: 8.25 }
+export const kiosk = { x: -38, z: 31, deck: .12, half: 12.5, depth: 14.5, eaves: 4.65, peak: 8.25 }
 export const kioskTurn = -Math.PI / 2
 export function kioskPoint(u: number, y: number, v: number): Vec3 {
   return [kiosk.x - v, y, kiosk.z + u]
@@ -96,9 +96,9 @@ const danceFloor = { x: kiosk.x + 8.32, z: kiosk.z }
 lounge(danceFloor.x, danceFloor.z - 8.38, 'rococo', wine, deck, danceFloor)
 lounge(danceFloor.x, danceFloor.z + 8.38, 'chesterfield', emerald, deck, danceFloor)
 
-lounge(-14, 9, 'chesterfield', cognac)
-lounge(20, 13, 'modular', petrol)
-lounge(19, 42, 'rococo', [.36, .13, .54])
+lounge(-9, 9, 'chesterfield', cognac)
+lounge(25, 13, 'modular', petrol)
+lounge(25.7, 41.7, 'rococo', [.36, .13, .54], 0, { x: danceCenter[0], z: danceCenter[2] })
 
 // A gap on each axis gives a straight approach from the tree and the statue.
 export const fireLounge: Lounge = {

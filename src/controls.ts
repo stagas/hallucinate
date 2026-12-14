@@ -10,14 +10,13 @@ import { createEntranceCamera } from './entrance-camera.ts'
 import { bindKeyboardInput, isJumpHeld, readMoveInput } from './input.ts'
 import { clamp, mix, smoothAngle } from './math.ts'
 import { createMobileControls } from './mobile-controls.ts'
-import { openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
+import { danceCenter, openAirPlacement, openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
 import { createPlayerMotion } from './player-motion.ts'
 import type { SavedView } from './saved-position.ts'
 import { createSwingDoorPhysics } from './swing-doors.ts'
 import { type createTreeSwing, nearestSwing } from './tree-swing.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { floorAt, indoors, seats, walkable } from './venue.ts'
-import { bonfire, nearProp } from './yard-obstacles.ts'
 
 export function createControls(
   canvas: HTMLCanvasElement,
@@ -74,8 +73,12 @@ export function createControls(
     if (p[2] <= 0 || !player.seated) return
     const couch = player.seatPose === 'bench'
     const lap = onBuddhaLap(p[0], p[2])
-    const fireside = couch && nearProp(bonfire, p[0], p[2], 3)
-    const heading = fireside ? Math.atan2(p[0] - bonfire.x, p[2] - bonfire.z) : player.turn + (lap ? .28 : Math.PI)
+    // Bisect the two sight lines so side couches see both the screen and crowd.
+    const screenAngle = Math.atan2(p[0] - openAirPlacement.x, p[2] - openAirPlacement.z)
+    const crowdAngle = Math.atan2(p[0] - danceCenter[0], p[2] - danceCenter[2])
+    const heading = couch
+      ? Math.atan2(Math.sin(screenAngle) + Math.sin(crowdAngle), Math.cos(screenAngle) + Math.cos(crowdAngle))
+      : lap ? screenAngle : player.turn + Math.PI
     desiredYaw = yaw + Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw))
     if (player.seatPose === 'swing') {
       desiredPitch = -.08
@@ -88,14 +91,8 @@ export function createControls(
       desiredZoom = (innerWidth < innerHeight ? 4.6 : 3.55) * buddha.scale
       return
     }
-    if (fireside) {
-      // Look over the sofa back and keep the bowl above the seated avatar.
-      desiredPitch = .41
-      desiredZoom = innerWidth < innerHeight ? 4.85 : 3.95
-      return
-    }
-    desiredPitch = couch ? .10 : .042
-    desiredZoom = couch ? (innerWidth < innerHeight ? 3.72 : 3.26) : 2.86
+    desiredPitch = couch ? .075 : .042
+    desiredZoom = couch ? 4.6 : 2.86
   }
   if (!view) frameSeat()
   else if (player.seated && typeof view.previousZoom === 'number' && Number.isFinite(view.previousZoom)) {
@@ -290,10 +287,17 @@ export function createControls(
       }
     }
     target[0] = p[0]
+    const couch = player.seated && player.seatPose === 'bench'
     const lap = player.seated && onBuddhaLap(p[0], p[2])
     target[1] = lap ? buddha.height * .5
-      : p[1] + (player.seatPose === 'bench' ? 1.06 : player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
+      : p[1] + (couch ? 1.64 : player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
     target[2] = p[2]
+    if (lap) {
+      // Look past the side of the statue, leaving the rider beside the screen.
+      const offset = Math.min(1.6 * buddha.scale, zoom * .44)
+      target[0] += Math.cos(yaw) * offset
+      target[2] -= Math.sin(yaw) * offset
+    }
     const swing = currentSwing(), anchor = swing.site
     if (swing.rider === player) {
       // Hold some of the frame on the tree so the rider moves across it.
@@ -306,7 +310,9 @@ export function createControls(
     const flat = Math.cos(pitch)
     const vx = Math.sin(yaw) * flat, vy = Math.sin(pitch), vz = Math.cos(yaw) * flat
     entrance.orbit(target, vx, vy, vz, zoom, dt)
-    updateCameraMatrix(camera, eye, target, canvas.width, canvas.height, 1, indoors(eye[0], eye[2]) ? 125 : 600)
+    // Keep a wide horizontal field of view on portrait screens.
+    const focalScale = couch || lap ? clamp(canvas.width / canvas.height, .5, 1) : 1
+    updateCameraMatrix(camera, eye, target, canvas.width, canvas.height, focalScale, indoors(eye[0], eye[2]) ? 125 : 600)
     const key = mobile.visible ? '×  ' : 'E  '
     if (swing.rider === player) return key + 'Get off'
     if (airTime === undefined && swing.near(p)) return swing.rider ? 'Swing occupied' : key + 'Sit on swing'
