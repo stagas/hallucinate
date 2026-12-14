@@ -144,150 +144,20 @@ export function youtubeApi() {
 const venue = { id: 'berghain', name: 'Berghain', route: berghainPlaybackRoute }
 
 export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal) {
-  const wall = document.createElement('div')
-  wall.id = `${venue.id}-video-wall`
-  wall.className = videoScreenClass
-  let projected = false
-  let lastClip = '',
-    lastTransform = ''
-  // Keep the iframe mounted and laid out while the screen is out of view.
-  const hide = () => {
-    if (!projected) return
-    projected = false
-    lastClip = ''
-    wall.style.clipPath = hiddenVideoClip
-    setProjectedVideoInput(canvas, wall, false)
-  }
-  wall.style.clipPath = hiddenVideoClip
-  const mount = document.createElement('div')
-  const readCanvasRect = () => canvas.getBoundingClientRect()
-  wall.append(mount)
-  canvas.before(wall)
   const button = createHudMusicButton()
   button.id = `${venue.id}-music-toggle`
-  let player: Player | undefined, ready = false, loading = false
-  const rejectedEmbeds = new Set<string>()
-  let blocked = false, muted = false, loaded = '', playing = false, failed = ''
-  let inputRetry = false, nativePlay = false, unavailable = false
-  let stall: ReturnType<typeof setTimeout> | undefined
-  let schedule: ClubPlayback | undefined, offset = 0, openAir = false
-  let timer: ReturnType<typeof setTimeout> | undefined, boundary: ReturnType<typeof setTimeout> | undefined
+  let muted = false, openAir = false
+  let schedule: ClubPlayback | undefined, offset = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
   let request: AbortController | undefined
 
-  const text = () => {
-    const label = unavailable ? 'Retry music' : nativePlay ? 'Continue without sound' : muted ? 'Unmute music' : blocked ? 'Play music' : 'Mute music'
-    if (button.title !== label) {
-      button.title = label
-      button.setAttribute('aria-label', label)
-    }
-    button.toggleAttribute('data-silent', unavailable || blocked || muted)
-    button.toggleAttribute('data-retry', unavailable)
-    button.toggleAttribute('data-native', nativePlay)
-    button.setAttribute('aria-pressed', String(muted))
-  }
-
-  function showNativePlay(show: boolean) {
-    if (nativePlay === show) return
-    hide()
-    nativePlay = show
-    // Safari can require the gesture inside the YouTube frame itself.
-    wall.className = show
-      ? 'fixed top-1/2 left-1/2 z-60 aspect-video w-[min(36rem,92dvw,100dvh)] -translate-x-1/2 -translate-y-1/2 overflow-hidden bg-black'
-      : videoScreenClass
-    wall.style.clipPath = show ? '' : hiddenVideoClip
-    wall.style.transform = lastTransform = ''
-  }
-
-  function silence() {
-    if (!ready || !player) return
-    player.mute()
-    player.setVolume(0)
-  }
-
-  function unmute() {
-    if (!ready || !player || muted) return
-    player.unMute()
-    player.setVolume(100)
-  }
-
-  function activeSchedule(data = schedule) {
-    return openAir ? data?.openAir : data
-  }
-
-  function scheduledTrack(now = performance.now() + offset, stage = activeSchedule()) {
+  function trackAt(now: number, stage?: StagePlayback) {
     if (!stage) return
     const end = stage.startedAt + stage.current.duration * 1000
     const track = now < end ? stage.current : stage.next
     const at = now < end ? stage.startedAt : end
     const seconds = (now - at) / 1000
     if (seconds < track.duration) return { track, at, seconds: Math.max(0, seconds) }
-  }
-
-  function sync(retry?: 'gesture' | 'sound') {
-    if (unavailable) return
-    const scheduled = scheduledTrack()
-    if (!ready || !player) {
-      if (scheduled && !loading) load()
-      return
-    }
-    if (!scheduled) {
-      if (loaded) {
-        silence()
-        player.pauseVideo()
-      }
-      loaded = ''
-      playing = false
-      inputRetry = false
-      showNativePlay(false)
-      return
-    }
-    let { track, seconds } = scheduled
-    const { at } = scheduled
-    if (rejectedEmbeds.has(track.id)) {
-      const stage = activeSchedule()
-      const next = stage?.alternatives?.find(candidate => !rejectedEmbeds.has(candidate.id)) ?? stage?.next
-      if (!next || rejectedEmbeds.has(next.id)) {
-        unavailable = true
-        text()
-        return
-      }
-      track = next
-      seconds %= next.duration
-    }
-    const key = `${track.id}:${at}`
-    if (key === failed || (key === loaded && !retry)) return
-    loaded = key
-    playing = false
-    if (retry) blocked = false
-    if (!blocked) inputRetry = !!retry
-    silence()
-    if (retry === 'sound') {
-      unmute()
-    }
-    const cue = { videoId: track.id, startSeconds: seconds }
-    clearTimeout(stall)
-    if (!blocked) {
-      // Some embeds never send an error or start playing. Offer a manual retry.
-      stall = setTimeout(() => {
-        if (!playing && !blocked && loaded === key) {
-          unavailable = true
-          text()
-        }
-      }, 18000)
-      player.loadVideoById(cue)
-    } else player.cueVideoById(cue)
-  }
-
-  function syncAtBoundary() {
-    sync()
-    const scheduled = scheduledTrack()
-    if (scheduled) boundary = setTimeout(syncAtBoundary, (scheduled.track.duration - scheduled.seconds) * 1000 + 20)
-  }
-
-  function stopRefresh() {
-    clearTimeout(timer)
-    clearTimeout(boundary)
-    request?.abort()
   }
 
   function refresh() {
@@ -303,7 +173,296 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
         // Queue preparation can take seconds, so exclude it from the round-trip estimate.
         const transit = Math.max(0, received - sent - (data.serverTime - (data.receivedAt ?? data.serverTime)))
         offset = data.serverTime + transit / 2 - received
-        if (schedule && activeSchedule()?.startedAt !== activeSchedule(data)?.startedAt) {
+        schedule = data
+        club.schedule(data)
+        yard.schedule(data.openAir)
+        const untilEnd = (stage: StagePlayback) => stage.startedAt + stage.current.duration * 1000
+        const remaining = Math.min(untilEnd(data), untilEnd(data.openAir)) - performance.now() - offset
+        timer = setTimeout(refresh, Math.min(15_000, Math.max(1000, remaining + 250)))
+      }
+    ).catch(error => {
+      if (controller.signal.aborted) return
+      console.error(`[${venue.id}] Playback schedule request failed`, error)
+      timer = setTimeout(refresh, 5000)
+    })
+  }
+
+  function createStage(outdoor: boolean) {
+    const wall = document.createElement('div')
+    wall.id = outdoor ? 'open-air-video-wall' : 'berghain-video-wall'
+    wall.className = videoScreenClass
+    let projected = false
+    let lastClip = '',
+      lastTransform = ''
+    // Keep the iframe mounted and laid out while the screen is out of view.
+    const hide = () => {
+      if (!projected) return
+      projected = false
+      lastClip = ''
+      wall.style.clipPath = hiddenVideoClip
+      setProjectedVideoInput(canvas, wall, false)
+    }
+    wall.style.clipPath = hiddenVideoClip
+    const mount = document.createElement('div')
+    const readCanvasRect = () => canvas.getBoundingClientRect()
+    wall.append(mount)
+    canvas.before(wall)
+    let player: Player | undefined, ready = false, loading = false
+    const rejectedEmbeds = new Set<string>()
+    let blocked = false, loaded = '', playing = false, failed = ''
+    let inputRetry = false, nativePlay = false, unavailable = false
+    let stall: ReturnType<typeof setTimeout> | undefined
+    let paused = false
+    let boundary: ReturnType<typeof setTimeout> | undefined
+    let schedule: StagePlayback | undefined
+    const active = () => outdoor === openAir
+    const scheduledTrack = () => trackAt(performance.now() + offset, schedule)
+
+    const text = () => {
+      if (!active()) return
+      const label = unavailable ? 'Retry music' : nativePlay ? 'Continue without sound' : muted ? 'Unmute music' : blocked ? 'Play music' : 'Mute music'
+      if (button.title !== label) {
+        button.title = label
+        button.setAttribute('aria-label', label)
+      }
+      button.toggleAttribute('data-silent', unavailable || blocked || muted)
+      button.toggleAttribute('data-retry', unavailable)
+      button.toggleAttribute('data-native', nativePlay)
+      button.setAttribute('aria-pressed', String(muted))
+    }
+
+    function showNativePlay(show: boolean) {
+      if (nativePlay === show) return
+      hide()
+      nativePlay = show
+      // Safari can require the gesture inside the YouTube frame itself.
+      wall.className = show
+        ? 'fixed top-1/2 left-1/2 z-60 aspect-video w-[min(36rem,92dvw,100dvh)] -translate-x-1/2 -translate-y-1/2 overflow-hidden bg-black'
+        : videoScreenClass
+      wall.style.clipPath = show ? '' : hiddenVideoClip
+      wall.style.transform = lastTransform = ''
+    }
+
+    function silence() {
+      if (!ready || !player) return
+      player.mute()
+      player.setVolume(0)
+    }
+
+    function unmute() {
+      if (!active() || !ready || !player || muted) return
+      player.unMute()
+      player.setVolume(100)
+    }
+
+    function sync(retry?: 'gesture' | 'sound' | 'resume') {
+      if (unavailable) return
+      const scheduled = scheduledTrack()
+      if (!ready || !player) {
+        if (scheduled && !loading) load()
+        return
+      }
+      if (!scheduled) {
+        if (loaded) {
+          silence()
+          player.pauseVideo()
+        }
+        loaded = ''
+        playing = false
+        inputRetry = false
+        showNativePlay(false)
+        return
+      }
+      let { track, seconds } = scheduled
+      const { at } = scheduled
+      if (rejectedEmbeds.has(track.id)) {
+        const stage = schedule
+        const next = stage?.alternatives?.find(candidate => !rejectedEmbeds.has(candidate.id)) ?? stage?.next
+        if (!next || rejectedEmbeds.has(next.id)) {
+          unavailable = true
+          text()
+          return
+        }
+        track = next
+        seconds %= next.duration
+      }
+      const key = `${track.id}:${at}`
+      if (key === failed) return
+      const reuse = key === loaded
+      if (reuse && !retry) {
+        // Keep the paused player near the shared clock during long visits.
+        if (!active() && paused && Math.abs(player.getCurrentTime() - seconds) > 10) player.seekTo(seconds, true)
+        return
+      }
+      paused = false
+      loaded = key
+      playing = false
+      if (retry) blocked = false
+      if (!blocked) inputRetry = retry === 'gesture' || retry === 'sound'
+      silence()
+      if (retry === 'sound') {
+        unmute()
+      }
+      const cue = { videoId: track.id, startSeconds: seconds }
+      clearTimeout(stall)
+      if (!blocked) {
+        // Some embeds never send an error or start playing. Offer a manual retry.
+        stall = setTimeout(() => {
+          if (!playing && !blocked && loaded === key) {
+            unavailable = true
+            text()
+          }
+        }, 18000)
+        if (reuse) {
+          if (Math.abs(player.getCurrentTime() - seconds) > 1) player.seekTo(seconds, true)
+          player.playVideo()
+        } else player.loadVideoById(cue)
+      } else player.cueVideoById(cue)
+    }
+
+    function syncAtBoundary() {
+      sync()
+      const scheduled = scheduledTrack()
+      if (scheduled) boundary = setTimeout(syncAtBoundary, (scheduled.track.duration - scheduled.seconds) * 1000 + 20)
+    }
+
+    function load() {
+      loading = true
+      text()
+      void youtubeApi().then(YT => {
+        if (lifetime.aborted) return
+        player = new YT.Player(mount, {
+          playerVars: { origin: location.origin, enablejsapi: 1, autoplay: 0, controls: 1, playsinline: 1, rel: 0 },
+          events: {
+            onReady({ target }) {
+              if (lifetime.aborted) return
+              ready = true
+              loading = false
+              const frame = target.getIframe()
+              frame.style.width = frame.style.height = '100%'
+              frame.tabIndex = -1
+              frame.title = 'Party video wall'
+              frame.allow = 'autoplay; encrypted-media; picture-in-picture'
+              silence()
+              sync()
+              text()
+            },
+            onStateChange({ data }) {
+              if (data === 1) {
+                if (!active() || !loaded) {
+                  clearTimeout(stall)
+                  silence()
+                  playing = false
+                  player?.pauseVideo()
+                } else {
+                  clearTimeout(stall)
+                  unavailable = false
+                  playing = true
+                  blocked = false
+                  inputRetry = false
+                  showNativePlay(false)
+                  sync()
+                  if (playing && !blocked && !muted) unmute()
+                }
+              } else if (data === 2 && !active()) {
+                paused = true
+              } else if (data === 2 && playing && loaded) {
+                playing = false
+                blocked = true
+                silence()
+              } else if (data === 0) {
+                playing = false
+                silence()
+                sync()
+              }
+              text()
+            },
+            onAutoplayBlocked() {
+              if (!active()) {
+                clearTimeout(stall)
+                return
+              }
+              if (!loaded || playing) return
+              blocked = true
+              if (inputRetry) {
+                silence()
+                showNativePlay(true)
+              }
+              text()
+            },
+            onError({ data }) {
+              const videoId = loaded.split(':')[0]
+              const message = `[${venue.id}] YouTube player error ${data} for ${videoId || 'unknown video'}`
+              const skipEmbed = [5, 100, 101, 150].includes(data)
+              clearTimeout(stall)
+              // These venues can keep running even when one video cannot be embedded.
+              if (skipEmbed) console.warn(message)
+              else console.error(message)
+              if (loaded) {
+                failed = loaded
+                playing = false
+                showNativePlay(false)
+                silence()
+                if (skipEmbed) {
+                  unavailable = false
+                  rejectedEmbeds.add(videoId)
+                  sync()
+                } else unavailable = true
+              }
+              text()
+            }
+          }
+        })
+      }).catch(error => {
+        console.error(`[${venue.id}]`, error)
+        loading = false
+        unavailable = true
+        text()
+      })
+    }
+
+    function playOnInput(event: Event) {
+      // An in-flight load already has a scheduled start; a gesture must not interrupt it.
+      if (!active() || !event.isTrusted || muted || !blocked || inputRetry || nativePlay) return
+      if (event.composedPath().includes(button)) return
+      sync('gesture')
+      text()
+    }
+
+    // iOS Safari recognizes touchend as a media gesture. Let it handle touch before marking the retry.
+    window.addEventListener('touchend', playOnInput, { capture: true, signal: lifetime })
+    window.addEventListener('pointerup', event => {
+      if (event.pointerType !== 'touch') playOnInput(event)
+    }, { capture: true, signal: lifetime })
+    window.addEventListener('keydown', playOnInput, { capture: true, signal: lifetime })
+
+    function toggleMusic() {
+      if (unavailable) {
+        unavailable = false
+        rejectedEmbeds.clear()
+        loaded = failed = ''
+        muted = blocked = false
+        sync('sound')
+      } else if (nativePlay) {
+        muted = true
+        inputRetry = false
+        showNativePlay(false)
+        silence()
+      } else if (!blocked && !muted) {
+        muted = true
+        silence()
+      } else {
+        muted = false
+        if (blocked) sync('sound')
+        else if (playing) unmute()
+      }
+      text()
+      canvas.focus({ preventScroll: true })
+    }
+
+    return {
+      schedule(data: StagePlayback) {
+        if (schedule && schedule.startedAt !== data.startedAt) {
           rejectedEmbeds.clear()
           unavailable = false
           failed = ''
@@ -312,205 +471,93 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
         clearTimeout(boundary)
         syncAtBoundary()
         text()
-        const untilEnd = (stage: StagePlayback) => stage.startedAt + stage.current.duration * 1000
-        const remaining = Math.min(untilEnd(data), untilEnd(data.openAir)) - performance.now() - offset
-        timer = setTimeout(refresh, Math.min(15_000, Math.max(1000, remaining + 250)))
-      }
-    ).catch(error => {
-      if (controller.signal.aborted) return
-      console.error(`[${venue.id}] Playback schedule request failed`, error)
-      sync()
-      text()
-      timer = setTimeout(refresh, 5000)
-    })
-  }
-
-  function load() {
-    loading = true
-    text()
-    void youtubeApi().then(YT => {
-      if (lifetime.aborted) return
-      player = new YT.Player(mount, {
-        playerVars: { origin: location.origin, enablejsapi: 1, autoplay: 0, controls: 1, playsinline: 1, rel: 0 },
-        events: {
-          onReady({ target }) {
-            if (lifetime.aborted) return
-            ready = true
-            loading = false
-            const frame = target.getIframe()
-            frame.style.width = frame.style.height = '100%'
-            frame.tabIndex = -1
-            frame.title = 'Party video wall'
-            frame.allow = 'autoplay; encrypted-media; picture-in-picture'
-            silence()
-            sync()
-            text()
-          },
-          onStateChange({ data }) {
-            if (data === 1) {
-              if (!loaded) player?.pauseVideo()
-              else {
-                clearTimeout(stall)
-                unavailable = false
-                playing = true
-                blocked = false
-                inputRetry = false
-                showNativePlay(false)
-                sync()
-                if (playing && !blocked && !muted) unmute()
-              }
-            } else if (data === 2 && playing && loaded) {
-              playing = false
-              blocked = true
-              silence()
-            } else if (data === 0) {
-              playing = false
-              silence()
-              sync()
-            }
-            text()
-          },
-          onAutoplayBlocked() {
-            if (!loaded || playing) return
-            blocked = true
-            if (inputRetry) {
-              silence()
-              showNativePlay(true)
-            }
-            text()
-          },
-          onError({ data }) {
-            const videoId = loaded.split(':')[0]
-            const message = `[${venue.id}] YouTube player error ${data} for ${videoId || 'unknown video'}`
-            const skipEmbed = [5, 100, 101, 150].includes(data)
-            clearTimeout(stall)
-            // These venues can keep running even when one video cannot be embedded.
-            if (skipEmbed) console.warn(message)
-            else console.error(message)
-            if (loaded) {
-              failed = loaded
-              playing = false
-              showNativePlay(false)
-              silence()
-              if (skipEmbed) {
-                unavailable = false
-                rejectedEmbeds.add(videoId)
-                sync()
-              } else unavailable = true
-            }
-            text()
-          }
+      },
+      pause() {
+        clearTimeout(stall)
+        silence()
+        playing = blocked = inputRetry = false
+        if (ready && loaded) player?.pauseVideo()
+        showNativePlay(false)
+        hide()
+      },
+      resume() {
+        sync('resume')
+        text()
+      },
+      text,
+      toggleMusic,
+      update() {
+        const prompt = blocked && inputRetry && !!loaded && loaded !== failed
+        if (prompt !== nativePlay) {
+          showNativePlay(prompt)
+          text()
         }
-      })
-    }).catch(error => {
-      console.error(`[${venue.id}]`, error)
-      loading = false
-      unavailable = true
-      text()
-    })
-  }
-
-  function playOnInput(event: Event) {
-    // An in-flight load already has a scheduled start; a gesture must not interrupt it.
-    if (!event.isTrusted || muted || !blocked || inputRetry || nativePlay) return
-    if (event.composedPath().includes(button)) return
-    sync('gesture')
-    text()
-  }
-
-  // iOS Safari recognizes touchend as a media gesture. Let it handle touch before marking the retry.
-  window.addEventListener('touchend', playOnInput, { capture: true, signal: lifetime })
-  window.addEventListener('pointerup', event => {
-    if (event.pointerType !== 'touch') playOnInput(event)
-  }, { capture: true, signal: lifetime })
-  window.addEventListener('keydown', playOnInput, { capture: true, signal: lifetime })
-
-  function toggleMusic() {
-    if (unavailable) {
-      unavailable = false
-      rejectedEmbeds.clear()
-      loaded = failed = ''
-      muted = blocked = false
-      sync('sound')
-    } else if (nativePlay) {
-      muted = true
-      inputRetry = false
-      showNativePlay(false)
-      silence()
-    } else if (!blocked && !muted) {
-      muted = true
-      silence()
-    } else {
-      muted = false
-      if (blocked) sync('sound')
-      else if (playing) unmute()
+      },
+      project(matrix: Float32Array, corners: [Vec3, Vec3, Vec3, Vec3]) {
+        if (!playing) {
+          hide()
+          return false
+        }
+        const projection = projectVideoScreen(matrix, corners, readCanvasRect)
+        if (!projection) {
+          hide()
+          return false
+        }
+        const { clip, transform } = projection
+        if (clip !== lastClip) wall.style.clipPath = lastClip = clip
+        if (transform !== lastTransform) wall.style.transform = lastTransform = transform
+        if (!projected) {
+          projected = true
+          setProjectedVideoInput(canvas, wall, true)
+        }
+        return true
+      },
+      hide,
+      close() {
+        clearTimeout(boundary)
+        clearTimeout(stall)
+        hide()
+        player?.destroy()
+        wall.remove()
+      }
     }
-    text()
-    canvas.focus({ preventScroll: true })
   }
 
-  // Both sets stay on the server clock even when only one is playing.
+  const club = createStage(false), yard = createStage(true)
+  let current = club
   refresh()
   return {
     danceTime(stamp: number, outdoor = false) {
-      return scheduledTrack(stamp + offset, outdoor ? schedule?.openAir : schedule)?.seconds ?? stamp * 0.001
+      return trackAt(stamp + offset, outdoor ? schedule?.openAir : schedule)?.seconds ?? stamp * .001
     },
     mountControls(panel: HTMLElement) {
-      button.onclick = toggleMusic
+      button.onclick = () => current.toggleMusic()
       panel.append(button)
-      text()
+      current.text()
     },
     update(position: Vec3) {
       const outdoor = outsideMusic(position)
       if (outdoor !== openAir) {
         openAir = outdoor
-        clearTimeout(stall)
-        clearTimeout(boundary)
-        silence()
-        const pause = ready && !!loaded
-        loaded = failed = ''
-        playing = blocked = false
-        unavailable = inputRetry = false
-        if (pause) player?.pauseVideo()
-        showNativePlay(false)
-        hide()
-        syncAtBoundary()
-        text()
+        current.pause()
+        current = outdoor ? yard : club
+        current.resume()
       }
-      const prompt = blocked && inputRetry && !!loaded && loaded !== failed
-      if (prompt !== nativePlay) {
-        showNativePlay(prompt)
-        text()
-      }
+      current.update()
       return openAir
     },
     project(matrix: Float32Array, corners: [Vec3, Vec3, Vec3, Vec3]) {
-      if (!playing) {
-        hide()
-        return false
-      }
-      const projection = projectVideoScreen(matrix, corners, readCanvasRect)
-      if (!projection) {
-        hide()
-        return false
-      }
-      const { clip, transform } = projection
-      if (clip !== lastClip) wall.style.clipPath = lastClip = clip
-      if (transform !== lastTransform) wall.style.transform = lastTransform = transform
-      if (!projected) {
-        projected = true
-        setProjectedVideoInput(canvas, wall, true)
-      }
-      return true
+      return current.project(matrix, corners)
     },
-    hide,
+    hide() {
+      current.hide()
+    },
     close() {
-      stopRefresh()
-      clearTimeout(stall)
-      hide()
+      clearTimeout(timer)
+      request?.abort()
+      club.close()
+      yard.close()
       button.onclick = null
-      player?.destroy()
-      wall.remove()
       button.remove()
     }
   }

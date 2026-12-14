@@ -1,5 +1,6 @@
 import { updateDog } from './actors.ts'
 import { pickDrink } from './bars.ts'
+import { buddha, onBuddhaLap } from './buddha.ts'
 import { cameraInputBlend, createCameraFollow, filterCameraInput, isScenePointerTarget, setSceneMouseDragging } from './camera-input.ts'
 import { cameraRay, createCameraMatrix, updateCameraMatrix } from './camera-matrix.ts'
 import { characterHeight, characterRunSpeed, characterSoleHeight, strollerWalkSpeed } from './character-data.ts'
@@ -11,10 +12,12 @@ import { clamp, mix, smoothAngle } from './math.ts'
 import { createMobileControls } from './mobile-controls.ts'
 import { openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
 import { createPlayerMotion } from './player-motion.ts'
+import type { SavedView } from './saved-position.ts'
 import { createSwingDoorPhysics } from './swing-doors.ts'
-import { type createTreeSwing, swing as anchor } from './tree-swing.ts'
+import { type createTreeSwing, nearestSwing } from './tree-swing.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { floorAt, indoors, seats, walkable } from './venue.ts'
+import { bonfire, nearProp } from './yard-obstacles.ts'
 
 export function createControls(
   canvas: HTMLCanvasElement,
@@ -22,7 +25,7 @@ export function createControls(
   crowd: Player[],
   network: {
     peers: ReadonlyMap<number, Player>
-    swing: ReturnType<typeof createTreeSwing>
+    swings: ReturnType<typeof createTreeSwing>[]
     pushDoor: (index: number, angle: number) => void
     nudge: (index: number) => void
     chat: (text: string) => boolean
@@ -31,16 +34,24 @@ export function createControls(
   right: HTMLElement,
   enabled: () => boolean,
   nextDance: () => void,
-  signal: AbortSignal
+  signal: AbortSignal,
+  view?: SavedView
 ) {
-  const { swing } = network
+  const { swings } = network
+  const currentSwing = () => {
+    const site = nearestSwing(p[0], p[2])
+    return swings.find(ride => ride.site === site)!
+  }
   const keys = new Set<string>()
   const camera = createCameraMatrix(), eye: Vec3 = [0, 0, 0], target: Vec3 = [0, 0, 0]
   const p = player.position
   // Face the stage when returning to the outdoor audience. Orbit and follow
   // work normally from the first input onward.
   const atStage = stageDistanceSq(p[0], p[2]) < openAirRange ** 2 && stageLocal(p[0], p[2])[1] > 0
-  let yaw = atStage ? stageYaw : 0, pitch = atStage ? -.10 : .052, zoom = 5.2, desiredYaw = yaw, desiredPitch = pitch, desiredZoom = zoom
+  let yaw = view ? view.yaw % (2 * Math.PI) : atStage ? stageYaw : 0
+  let pitch = view ? clamp(view.pitch, -.88, 1.49) : atStage ? -.10 : .052
+  let zoom = view ? clamp(view.zoom, .8, 45) : 5.2
+  let desiredYaw = yaw, desiredPitch = pitch, desiredZoom = zoom
   let nudged = false
   const motion = createPlayerMotion(
     p,
@@ -62,15 +73,40 @@ export function createControls(
   function frameSeat() {
     if (p[2] <= 0 || !player.seated) return
     const couch = player.seatPose === 'bench'
-    const heading = player.turn + Math.PI
+    const lap = onBuddhaLap(p[0], p[2])
+    const fireside = couch && nearProp(bonfire, p[0], p[2], 3)
+    const heading = fireside ? Math.atan2(p[0] - bonfire.x, p[2] - bonfire.z) : player.turn + (lap ? .28 : Math.PI)
     desiredYaw = yaw + Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw))
-    desiredPitch = couch ? .10 : .042
+    if (player.seatPose === 'swing') {
+      desiredPitch = -.08
+      desiredZoom = clamp(desiredZoom, 3.6, 6)
+      return
+    }
     previousZoom = desiredZoom
+    if (lap) {
+      desiredPitch = .08
+      desiredZoom = (innerWidth < innerHeight ? 4.6 : 3.55) * buddha.scale
+      return
+    }
+    if (fireside) {
+      // Look over the sofa back and keep the bowl above the seated avatar.
+      desiredPitch = .41
+      desiredZoom = innerWidth < innerHeight ? 4.85 : 3.95
+      return
+    }
+    desiredPitch = couch ? .10 : .042
     desiredZoom = couch ? (innerWidth < innerHeight ? 3.72 : 3.26) : 2.86
   }
-  frameSeat()
+  if (!view) frameSeat()
+  else if (player.seated && typeof view.previousZoom === 'number' && Number.isFinite(view.previousZoom)) {
+    previousZoom = clamp(view.previousZoom, .8, 45)
+  }
+  function readView(): SavedView {
+    return { yaw: desiredYaw, pitch: desiredPitch, zoom: desiredZoom, previousZoom }
+  }
   function stand(jumping = false) {
     if (!player.seated) return
+    const swing = currentSwing(), anchor = swing.site
     if (swing.rider === player) {
       const rise = p[1] - (anchor.pivot - anchor.length)
       swing.release(player)
@@ -91,6 +127,7 @@ export function createControls(
     player.seatPose = undefined
   }
   function interact() {
+    const swing = currentSwing()
     if (player.seated) stand()
     else if (motion.airTime === undefined && swing.near(p)) {
       if (swing.rider) return
@@ -99,6 +136,7 @@ export function createControls(
       mobile.reset()
       goal = undefined
       swing.sit(player)
+      frameSeat()
     } else if (seat && motion.airTime === undefined) {
       goal = undefined
       keys.clear()
@@ -212,6 +250,8 @@ export function createControls(
     if (enabled() && isJumpHeld(keys)) startJumping()
     const length = Math.hypot(dx, dz)
     const walking = player.resolvedStyle.walkingDog || player.resolvedStyle.age.stroller
+    // If two guests sat together, only the server's first arrival is broadcast as seated.
+    if (player.seated && onBuddhaLap(p[0], p[2]) && !availableSeat(p, network.peers)) stand()
     if (length) {
       stand()
       player.turn = smoothAngle(player.turn, Math.atan2(dx, dz), 22, dt)
@@ -223,7 +263,7 @@ export function createControls(
     const x = p[0], z = p[2]
     nudged = false
     entrance.update(dt, network.peers)
-    swing.update(dt)
+    for (const ride of swings) ride.update(dt)
     motion.move(dt, dx * speed, dz * speed)
     if (length) {
       const distance = Math.hypot(p[0] - x, p[2] - z)
@@ -250,8 +290,11 @@ export function createControls(
       }
     }
     target[0] = p[0]
-    target[1] = p[1] + (player.seatPose === 'bench' ? 1.06 : player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
+    const lap = player.seated && onBuddhaLap(p[0], p[2])
+    target[1] = lap ? buddha.height * .5
+      : p[1] + (player.seatPose === 'bench' ? 1.06 : player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
     target[2] = p[2]
+    const swing = currentSwing(), anchor = swing.site
     if (swing.rider === player) {
       // Hold some of the frame on the tree so the rider moves across it.
       // At close zoom or on portrait screens follow the seat more closely.
@@ -267,7 +310,8 @@ export function createControls(
     const key = mobile.visible ? '×  ' : 'E  '
     if (swing.rider === player) return key + 'Get off'
     if (airTime === undefined && swing.near(p)) return swing.rider ? 'Swing occupied' : key + 'Sit on swing'
+    if (seat === buddha.seat.position) return key + 'Sit on lap'
     return player.seated ? key + 'Stand up' : seat ? key + 'Sit down' : ''
   }
-  return { update, eye, camera, mobile, reset, hinges: motion.hinges }
+  return { update, eye, camera, readView, mobile, reset, hinges: motion.hinges }
 }

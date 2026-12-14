@@ -10,8 +10,10 @@ uniform bool steady;
 uniform bool exteriorVisible;
 uniform vec4 stageFrame;
 uniform vec2 kioskCenter;
+uniform float treeScale;
 uniform float stageTime;
 #include "./tree-lights.glsl"
+#include "./firelight.glsl"
 uniform vec3 eye;
 vec3 dancerColor(vec3 color, vec3 normal, vec3 world) {
   if (inStudio) return studioColor(color, normal);
@@ -44,16 +46,21 @@ vec3 dancerColor(vec3 color, vec3 normal, vec3 world) {
     fill += wash * mix(vec3(.32,.08,.8),vec3(.95,.04,.14),.5+.47*sin(bar.x))*(.21-.21*normal.y);
     outdoor += (color+.16)*fill;
   }
+  vec2 hearth = world.xz - fireLamp.xy;
+  if (dot(hearth,hearth) < 42.) {
+    vec3 fill = fireLight(vec3(hearth.x,world.y,hearth.y),normal);
+    outdoor += (.61*color + .155 + .14*edge*edge) * fill - .12*fill.r*outdoor;
+  }
   vec2 root = world.xz-treeOrigin;
-  if (dot(root,root)<144.) {
+  if (dot(root,root)<144.*treeScale*treeScale) {
     vec3 fill = vec3(0.);
     for (int i=0; i<4; i++) {
       vec2 offset = uplights[i]-root;
-      vec3 dir = vec3(offset.x,-world.y,offset.y);
+      vec3 dir = vec3(offset.x,-world.y,offset.y)/treeScale;
       float strength = (.14+.74*max(0.,dot(normal,normalize(dir)))) / (1.+.26*dot(dir,dir));
       fill += strength * uplightColor(i);
     }
-    outdoor += (fill * (.28+color) - outdoor*.19) * (1.-smoothstep(7.,12.,length(root)));
+    outdoor += (fill * (.28+color) - outdoor*.19) * (1.-smoothstep(7.,12.,length(root)/treeScale));
   }
   return mix(club,outdoor + vec3(.07,.08,.105)*edge*edge,outside);
 }

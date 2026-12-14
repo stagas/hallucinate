@@ -6,9 +6,9 @@ import { kiosk, yardSolids } from './courtyard.ts'
 import { stageBoxes, stageLocal } from './open-air.ts'
 import type { createSwingDoorPhysics } from './swing-doors.ts'
 import { doorwayZ, leafThickness, leafWidth } from './swing-doors.ts'
-import { trunkSweep } from './tree-site.ts'
 import type { Player, Vec3 } from './types.ts'
 import { indoors, orbitDistance } from './venue.ts'
+import { roundProps, sweepProp } from './yard-obstacles.ts'
 
 const half = hall.width / 2, jamb = hall.doorWidth / 2
 const side = half + wallDepth, back = -hall.depth - wallDepth
@@ -45,7 +45,8 @@ function roofSweep(from: Vec3, to: Vec3, radius: number) {
 // The doorway flight is allowed through the aperture. The orbit still
 // respects the walls, even when the target is just outside the building.
 export function sweepBuilding(from: Vec3, to: Vec3, radius: number) {
-  const club = Math.min(sweepWalls(walls, from, to, radius), trunkSweep(from, to, radius), roofSweep(from, to, radius))
+  let club = Math.min(sweepWalls(walls, from, to, radius), roofSweep(from, to, radius))
+  for (const prop of roundProps) club = Math.min(club, sweepProp(prop, from, to, radius))
   const [u, v] = stageLocal(from[0], from[2]), [a, b] = stageLocal(to[0], to[2])
   if (Math.min(u, a) > 17 + radius || Math.max(u, a) < -17 - radius || Math.min(v, b) > 7 + radius || Math.max(v, b) < -2 - radius) return club
   return Math.min(club, sweepWalls(stageWalls, [u, from[1], v], [a, to[1], b], radius))

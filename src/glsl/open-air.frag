@@ -12,7 +12,6 @@ uniform bool steady;
 uniform vec3 screen;
 out vec4 pixel;
 #include "./marquee.glsl"
-#include "./strobe.glsl"
 
 void main() {
   if (kind == 1) {
@@ -27,20 +26,7 @@ void main() {
   }
   vec3 n = normalize(cross(dFdx(p),dFdy(p)));
   vec3 color = tint * (.52 + .41 * max(n.y,0.) + .27 * abs(n.x));
-  if (kind == 2) {
-    // Flush tiled dance floor and broad pools of reflected light.
-    vec2 tile = abs(fract(p.xz * .5) - .5);
-    float joint = smoothstep(.485, .5, max(tile.x,tile.y));
-    float sweep = steady ? 0. : sin(time * 1.12) * 5.;
-    vec2 gap = vec2(p.x - sweep,p.z - 10.);
-    vec4 left = clubFixtureLight(2.,time,steady), right = clubFixtureLight(3.,time,steady);
-    vec3 wash = mix(left.rgb * left.a, right.rgb * right.a, smoothstep(-10.,10.,gap.x));
-    float pool = exp(-.005 * dot(gap,gap));
-    color = (vec3(.113,.114,.154) + wash * (.06 + .36 * pool)) * (1. - .24 * joint);
-    float radius = length(p.xz - vec2(0.,15.));
-    float band = abs(radius - 15.8);
-    color += (.035 + wash * .38) * (1. - smoothstep(.03,.04 + fwidth(radius),band));
-  } else if (kind == 3) {
+  if (kind == 3) {
     color = .09 + 1.4 * light;
   } else if (kind == 4) {
     vec2 dots = cos(p.xy * 125.);

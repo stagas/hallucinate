@@ -78,7 +78,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 #settings footer { color: #bcb8c9; font-size: 12px; margin-top: 12px; line-height: 1.8 }
 #settings a { text-decoration: underline }
 #player-controls, #destination-controls { position: fixed; pointer-events: none }
-body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall) { visibility: hidden }
+body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-video-wall) { visibility: hidden }
 .guide-panel { border: var(--edge); border-radius: 15px; background: #1a1826; color: var(--color-guide-text) }
 .guide-keycap { background: var(--acid); color: #17141e; border-radius: 4px }
 .guide-title { font-weight: 850; color: var(--acid) }
@@ -106,6 +106,9 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall) { visibility:
 
   #prompt { bottom: 34% }
   #fps { position: absolute; top: 49px; margin: 0 }
+}
+@media (orientation:landscape) {
+  #prompt[data-lap] { top: 8%; bottom: auto }
 }
 @media (orientation:portrait) {
   #prompt[data-riding] { bottom: 21% }

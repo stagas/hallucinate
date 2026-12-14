@@ -1,9 +1,10 @@
 import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import fragment from './glsl/tree.frag'
 import vertex from './glsl/tree.vert'
-import { type growTree, treeRandom } from './tree-geometry.ts'
+import { seededRandom } from './math.ts'
+import type { growTree } from './tree-geometry.ts'
 import { rotateTree, tree, uplights } from './tree-site.ts'
-import { swing } from './tree-swing.ts'
+import { anchors } from './tree-swing.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
 
 // Paint a compound spray once. The texture follows the bend of each twig
@@ -12,7 +13,7 @@ function leaves() {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 512
   const ctx = canvas.getContext('2d')!
-  const random = treeRandom(829)
+  const random = seededRandom(829)
   function leaf(x: number, y: number, angle: number) {
     const size = 48 + random() * 34
     const width = size * (.18 + random() * .13)
@@ -61,6 +62,7 @@ function leaves() {
 }
 
 export function treeUniforms(gl: WebGL2RenderingContext, program: WebGLProgram) {
+  gl.uniform1f(programUniformLocation(gl, program, 'treeScale'), tree.scale)
   gl.uniform2f(programUniformLocation(gl, program, 'treeOrigin'), tree.x, tree.z)
   gl.uniform2fv(programUniformLocation(gl, program, 'uplights'), uplights.flatMap(([x, z]) => rotateTree(x, z)))
 }
@@ -77,8 +79,9 @@ export function createTree(gl: WebGL2RenderingContext, signal: AbortSignal) {
   const matrix = programUniformLocation(gl, program, 'viewProjection')
   treeUniforms(gl, program)
   const rotation = programUniformLocation(gl, program, 'swingRotation')
-  gl.uniform3f(programUniformLocation(gl, program, 'swingPivot'), swing.x, swing.pivot, swing.z)
-  gl.uniform2f(programUniformLocation(gl, program, 'swingForward'), Math.sin(swing.turn), Math.cos(swing.turn))
+  gl.uniform3fv(programUniformLocation(gl, program, 'swingPivot'), anchors.flatMap(a => [a.x, a.pivot, a.z]))
+  gl.uniform2fv(programUniformLocation(gl, program, 'swingForward'), anchors.flatMap(a => [a.sin, a.cos]))
+  const rotations = new Float32Array(anchors.length * 2)
   gl.uniform1i(programUniformLocation(gl, program, 'foliage'), 1)
   const blades = gl.createTexture()
   gl.bindTexture(gl.TEXTURE_2D, blades)
@@ -99,10 +102,15 @@ export function createTree(gl: WebGL2RenderingContext, signal: AbortSignal) {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
     gl.bindVertexArray(null)
     const count = indices.length
-    return (camera: CameraMatrix, angle: number) => {
-      if (!boundsInFrustum(camera.frustum, tree.x - 22, 0, tree.z - 22, tree.x + 22, 31, tree.z + 22)) return
+    return (camera: CameraMatrix, swings: readonly { angle: number }[]) => {
+      const r = 18 * tree.scale
+      if (!boundsInFrustum(camera.frustum, tree.x - r, 0, tree.z - r, tree.x + r, 22 * tree.scale, tree.z + r)) return
       gl.useProgram(program)
-      gl.uniform2f(rotation, Math.cos(angle), Math.sin(angle))
+      for (let i = 0; i < swings.length; i++) {
+        rotations[i * 2] = Math.cos(swings[i].angle)
+        rotations[i * 2 + 1] = Math.sin(swings[i].angle)
+      }
+      gl.uniform2fv(rotation, rotations)
       gl.uniformMatrix4fv(matrix, false, camera.viewProjection)
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, blades)

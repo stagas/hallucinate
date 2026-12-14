@@ -2,11 +2,13 @@ import { createPlayer, partyDancers, spawnZ } from './actors.ts'
 import { createAvatarDesigner } from './avatar-designer.ts'
 import { createClubVideo } from './berghain-video.ts'
 import { doorX, hall } from './berghain.ts'
+import { onBuddhaLap } from './buddha.ts'
 import { boundsInFrustum } from './camera-matrix.ts'
 import { characterSoleHeight } from './character-data.ts'
 import { readAvatarSettings, resolvePlayerStyle, saveAvatarSettings, streetLooks } from './character-style.ts'
 import { createChatBubbles, nicknameColor } from './chat-bubbles.ts'
-import { chatHistoryMax, normalizeChatText } from './chat-protocol.ts'
+import { chatHistoryMax, type ChatMessage, normalizeChatText } from './chat-protocol.ts'
+import { isEmojiOnly } from './chat-reactions.ts'
 import { createControls } from './controls.ts'
 import { staffForBars, updateStaff } from './crowd-motion.ts'
 import { danceCount } from './dance-assets.ts'
@@ -50,7 +52,6 @@ export async function start() {
   const initialStyle = localStorage.getItem(profileAvatarKey) ? saved.style : streetLooks[seed % streetLooks.length].style
   const player = createPlayer(initialStyle, [0, characterSoleHeight, spawnZ], seed)
   const restored = restorePosition(player)
-  const savePosition = trackPosition(player, signal)
   const staff = staffForBars()
   const crowd = [...partyDancers(), ...staff]
   const video = createClubVideo(canvas, signal)
@@ -83,7 +84,9 @@ export async function start() {
   }
   chatToggle.onclick = () => showChat(true)
   element('close-chat').onclick = () => showChat(false)
-  const network = connect(player, nickname, crowd, restored, {
+  let lastEmoji: ChatMessage | undefined
+  let messageCount = 0
+  const network = connect(player, nickname, crowd, !!restored, {
     pushDoor(index, angle) {
       controls.hinges.receivePush(index, angle, player.position)
     },
@@ -94,17 +97,31 @@ export async function start() {
     },
     reset() {
       log.replaceChildren()
+      lastEmoji = undefined
+      messageCount = 0
       bubbles.reset()
     },
     leave: bubbles.remove,
     message(chat, history) {
       const scroll = history || log.scrollTop + log.clientHeight + 20 >= log.scrollHeight || chat.id === network.self
-      const line = document.createElement('li'), name = document.createElement('b')
-      name.textContent = chat.nickname
-      name.style.color = nicknameColor(chat.nickname)
-      line.append(name, '  ' + chat.text)
-      log.append(line)
-      if (log.childElementCount > chatHistoryMax) log.firstElementChild?.remove()
+      const emoji = isEmojiOnly(chat.text)
+      if (emoji && lastEmoji?.id === chat.id && lastEmoji.nickname === chat.nickname && log.lastElementChild) {
+        log.lastElementChild.append(' ' + chat.text)
+      } else {
+        const line = document.createElement('li'), name = document.createElement('b')
+        name.textContent = chat.nickname
+        name.style.color = nicknameColor(chat.nickname)
+        line.append(name, '  ' + chat.text)
+        log.append(line)
+      }
+      lastEmoji = emoji ? chat : undefined
+      // Each message has its own text node after the name, even in a shared row.
+      if (++messageCount > chatHistoryMax) {
+        const first = log.firstElementChild!
+        if (first.childNodes.length > 2) first.childNodes[1].remove()
+        else first.remove()
+        messageCount--
+      }
       if (scroll) log.scrollTop = log.scrollHeight
       if (!history) {
         bubbles.show(chat)
@@ -158,8 +175,10 @@ export async function start() {
     element('destination-controls'),
     () => !settings.open && !designer.active && document.activeElement !== message,
     next,
-    signal
+    signal,
+    restored?.view
   )
+  const savePosition = trackPosition(player, signal, controls.readView)
   const designer = createAvatarDesigner({
     signal,
     trigger: element<HTMLButtonElement>('avatar'),
@@ -218,6 +237,7 @@ export async function start() {
     }
   }, { signal, capture: true })
 
+  let frameRate = 0, nextHudUpdate = 0
   let last = 0, sampled = 0, frames = 0, scale = 1, smoothFrames = 0
   const economy = element<HTMLInputElement>('economy')
   economy.checked = adaptiveEconomy()
@@ -233,7 +253,7 @@ export async function start() {
     if (!sampled) sampled = stamp
     if (stamp - sampled >= 1200) {
       const rate = frames * 1000 / (stamp - sampled)
-      fps.textContent = Math.round(rate) + ' FPS · ' + canvas.width + '×' + canvas.height
+      frameRate = Math.round(rate)
       if (economy.checked && !designer.active && !document.hidden) {
         smoothFrames = rate > 57 ? smoothFrames + 1 : 0
         if (rate < 49) scale = Math.max(.65, scale - .1)
@@ -255,12 +275,20 @@ export async function start() {
     }
     updateStaff(staff, Date.now() / 1000)
     const action = controls.update(dt, dance)
+    if (!fps.hidden && stamp >= nextHudUpdate) {
+      nextHudUpdate = stamp + 100
+      const [x, , z] = player.position
+      const position = Math.round(x * 10) / 10 + ',' + Math.round(z * 10) / 10
+      const label = (frameRate || '–') + ' FPS · ' + width + '×' + height + ' · ' + position
+      if (fps.textContent !== label) fps.textContent = label
+    }
     savePosition(stamp)
     if (prompt.hidden === !!action) prompt.hidden = !action
     if (action && prompt.textContent !== action) {
       prompt.textContent = action
       prompt.toggleAttribute('data-riding', player.seatPose === 'swing')
       prompt.toggleAttribute('data-seated', player.position[2] > 0 && !!player.seated && player.seatPose !== 'swing')
+      prompt.toggleAttribute('data-lap', !!player.seated && onBuddhaLap(player.position[0], player.position[2]))
     }
     network.update(stamp, dt)
     const opening = controls.hinges.opening(hall)
@@ -294,7 +322,7 @@ export async function start() {
         entranceInView ? controls.hinges.turns() : undefined,
         outside,
         throughDoor,
-        network.swing.angle
+        network.swings
       )
       bubbles.update(matrix, stamp, w, h, network.self, player, '', true, network.peers, network.names, ({ position: [x, y, z] }) => {
         if (!outside && z < -3 && eye[2] < -3 && indoors(x, z)) return true

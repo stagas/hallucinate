@@ -14,8 +14,8 @@ import {
 import { loungeFloorAt, yardSolids } from './courtyard.ts'
 import { addBox, addDisc, addQuad, addTriangle } from './geometry.ts'
 import { stageFloorAt } from './open-air.ts'
-import { atTrunk } from './tree-site.ts'
 import type { Vec3, Vertex } from './types.ts'
+import { nearProp, roundProps } from './yard-obstacles.ts'
 
 const { width, depth, height, stage, stageWidth, stageDepth } = hall
 const half = width / 2
@@ -41,25 +41,26 @@ function buildInterior() {
   for (const side of [-1, 1]) {
     box(door + side * 2.16, hall.doorHeight / 2, -0.13, 0.12, hall.doorHeight, 0.5, steel)
     box(door + side * 2.27, 2.38, -0.43, 0.12, 0.3, 0.11, accent, 0.65)
-    const bar = door + side * 7.65
+    // Centre each counter between the jamb and its side wall.
+    const bar = (door + side * (jamb + half)) / 2
     box(bar, 0.55, -2.47, 8.4, 1.1, 0.72, dark, 0, true)
     box(bar, 1.13, -2.47, 8.5, 0.06, 0.8, steel)
     box(bar, 0.97, -2.85, 8.4, 0.04, 0.04, accent, 0.85)
     box(bar, 0.16, -1.47, 8.4, 0.32, 1.4, steel, 0, true)
     box(bar, 1.99, -0.49, 8.4, 3.98, 0.51, dark, 0, true)
     barCenters.push(bar)
-    for (const [row, [offset, y]] of [[0.23, 1.58], [-0.26, 2.03], [0.27, 2.72], [-0.19, 3.20]].entries()) {
-      const center = bar + side * offset * 8.4
-      box(center, y - .23, -.8, 3.18, .05, .36, steel, .7)
-      for (let col = 0; col < 6; col++) {
-        const x = center + (2.5 - col) * 8.4 * .059, r = tileSize / 2, index = row * 6 + col
+    for (let row = 0; row < 2; row++) {
+      const y = 3.32 - row * .72
+      box(bar, y - .325, -.8, 7.8, .05, .36, steel, .7)
+      for (let col = 0; col < 12; col++) {
+        const x = bar + (5.5 - col) * .64, r = tileSize / 2, index = row * 12 + col
         barTiles.push({ x, y, index })
         // Material 5 stores the tile center and atlas index in the paint attribute.
         addQuad(mesh, [x - r, y - r, tileZ], [x - r, y + r, tileZ], [x + r, y + r, tileZ], [x + r, y - r, tileZ], [x, y, index], 0, 5)
       }
     }
     for (let i = -2; i <= 2; i++) {
-      const x = bar + i * 1.638
+      const x = bar + i * (8.4 / 5)
       seats.push([x, 0.62, -3.53])
       box(x, 0.29, -3.53, 0.11, 0.58, 0.11, steel)
       box(x, 0.57, -3.53, 0.48, 0.1, 0.48, dark, 0, true)
@@ -169,7 +170,8 @@ export function indoors(x: number, z: number) {
 }
 
 export function walkable(x: number, z: number) {
-  if (Math.max(Math.abs(x), Math.abs(z)) > worldLimit || atTrunk(x, z, .1) || stageFloorAt(x, z, .1) > 2) return false
+  if (Math.max(Math.abs(x), Math.abs(z)) > worldLimit || stageFloorAt(x, z, .1) > 2) return false
+  for (const prop of roundProps) if (nearProp(prop, x, z, .1)) return false
   if (z > 1 && floorAt(x, z) > 3) return false
   if (Math.abs(x - door) < jamb - .4 && Math.abs(z) < .8) return true
   return inside(x, z) || Math.abs(x) >= half + .4 || z >= .4 || z <= -depth - .4

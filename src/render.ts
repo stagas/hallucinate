@@ -1,10 +1,11 @@
 import type { createAvatarDesigner } from './avatar-designer.ts'
 import { avatarBackdropFragment, avatarThumbnailScene, createAvatarStudio, fitAvatarThumbnail } from './avatar-studio.ts'
-import { drinks, menuArtwork } from './bars.ts'
+import { drinks, menuArtwork, tileSize } from './bars.ts'
 import { createBerghainDoors } from './berghain-doors.ts'
 import { createBerghainEffects } from './berghain-effects.ts'
 import { createClubFixtures } from './berghain-lighting.ts'
 import { clubMirrorRadius, hall, mirrorCenter } from './berghain.ts'
+import { createBuddha } from './buddha-render.ts'
 import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import { createCharacterArtwork, prepareCharacterArtwork } from './character-artwork.ts'
 import { loadCharacterAssets, prepareHairMeshes } from './character-assets.ts'
@@ -31,6 +32,7 @@ import { createTree, treeUniforms } from './tree.ts'
 import type { HairRenderMesh, Player, Vec3 } from './types.ts'
 import { indoors, interior, screen } from './venue.ts'
 import { setupCharacterBoxArray, setupVertexArray } from './vertex-array-setup.ts'
+import { bonfire } from './yard-obstacles.ts'
 import { createCharacterBoxGeometry, createProgram, createSceneContext, programUniformLocation } from './webgl.ts'
 
 export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSignal) {
@@ -41,8 +43,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   const first = dances.load(1, 'high')
   const artwork = createCharacterArtwork(gl, signal, Promise.resolve(prepareCharacterArtwork()), hair.then(h => h.shadows))
   const tree = createTree(gl, signal)
+  const statue = createBuddha(gl, signal)
   const effects = createBerghainEffects(gl)
-  const exterior = createExterior(gl, effects.texture)
+  const landscape = createExterior(gl, effects.texture, signal)
   const doors = createBerghainDoors(gl)
   const fixtures = createClubFixtures()
   const studio = createAvatarStudio(gl)
@@ -73,6 +76,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, menuArtwork(drinks, 6, 4))
   gl.generateMipmap(gl.TEXTURE_2D)
   const courtyard = createCourtyard(gl, menu, effects.texture, signal)
+  const fireLamp = new Float32Array([bonfire.x, bonfire.z, 1])
   const roomArray = gl.createVertexArray()
   setupVertexArray({ gl, array: roomArray, buffer: gl.createBuffer(), data: interior, stride: 44, usage: gl.STATIC_DRAW })
   const stage = pass(stageVertex, stageFragment)
@@ -101,10 +105,13 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   })
   gl.useProgram(room.program)
   gl.uniform1i(room.uniform('menu'), 1)
+  gl.uniform1f(room.uniform('menuSize'), tileSize)
   gl.uniform4f(room.uniform('mirror'), ...mirrorCenter, clubMirrorRadius)
   const mode = body.uniform('avatarSurfaceMode')
   const visible: Player[] = [], activeHair: HairRenderMesh[] = []
-  const [{ rig }, { meshes }, drawTree, drawYard] = await Promise.all([assets, hair, tree, courtyard, artwork.ready, first])
+  const [{ rig }, { meshes }, drawTree, drawYard, exterior, drawBuddha] = await Promise.all([
+    assets, hair, tree, courtyard, landscape, statue, artwork.ready, first
+  ])
   const hairGpu = meshes.map(mesh => createHairRenderMesh(gl, mesh))
   const draw = createPartyDraw(rig, meshes, dances.clips)
   const dancerBuffers = new Map<DancerBatch, ReturnType<typeof createDancerBuffer>>()
@@ -127,7 +134,10 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     body.use(matrix, songTime, eye, preview)
     gl.uniform1i(body.uniform('steady'), Number(steady))
     gl.uniform1i(body.uniform('exteriorVisible'), Number(exteriorVisible))
-    if (exteriorVisible) gl.uniform1f(body.uniform('stageTime'), stageTime)
+    if (exteriorVisible) {
+      gl.uniform1f(body.uniform('stageTime'), stageTime)
+      gl.uniform3fv(body.uniform('fireLamp'), fireLamp)
+    }
     artwork.bind(body.program)
     gl.uniform1i(mode, 2)
     for (const batch of data.batches) {
@@ -144,7 +154,10 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     hairPass.use(matrix, songTime, eye, preview)
     gl.uniform1i(hairPass.uniform('steady'), Number(steady))
     gl.uniform1i(hairPass.uniform('exteriorVisible'), Number(exteriorVisible))
-    if (exteriorVisible) gl.uniform1f(hairPass.uniform('stageTime'), stageTime)
+    if (exteriorVisible) {
+      gl.uniform1f(hairPass.uniform('stageTime'), stageTime)
+      gl.uniform3fv(hairPass.uniform('fireLamp'), fireLamp)
+    }
     drawCharacterHair(gl, activeHair)
   }
 
@@ -183,7 +196,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       turns: number[] | undefined,
       outside: boolean,
       throughDoor: boolean,
-      swingAngle: number
+      swings: readonly { angle: number }[]
     ) {
       const { viewProjection: matrix, frustum } = camera
       const showRoom = !outside || throughDoor
@@ -207,9 +220,10 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
       const lights = reduced ? undefined : fixtures(hall, songTime)
       if (outside || throughDoor) {
-        exterior(camera, eye, time, outside, songTime, lights)
-        drawTree(camera, swingAngle)
-        drawYard(camera, eye, stageTime, reduced)
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, effects.texture)
+        if (outside) exterior.building(camera, eye, songTime, lights)
+        drawTree(camera, swings)
       }
       if (showStage) {
         stage.use(matrix, stageTime, eye)
@@ -219,6 +233,13 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
         gl.bindTexture(gl.TEXTURE_2D, title)
         gl.bindVertexArray(stageArray)
         gl.drawArrays(gl.TRIANGLES, 0, mesh.opaque)
+      }
+      if (outside || throughDoor) {
+        drawBuddha(camera)
+        exterior.ground(camera, eye, time, player.position)
+        // One intensity sample per frame for the hearth, furniture, bodies and hair.
+        fireLamp[2] = reduced ? 1 : 1 + .064 * Math.sin(time * 5.7) + .043 * Math.sin(time * 9.3 + .8 * Math.sin(time * 3.1))
+        drawYard(camera, eye, stageTime, reduced, fireLamp)
       }
       if (turns) doors(matrix, turns, eye, .63, !showRoom)
       // Let opaque dancers occlude the more expensive mirror reflections.

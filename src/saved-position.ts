@@ -1,15 +1,18 @@
+import { buddha, onBuddhaLap } from './buddha.ts'
 import { characterSoleHeight } from './character-data.ts'
 import { yardSeats } from './courtyard.ts'
-import { besideSwing } from './tree-swing.ts'
+import { nearestSwing } from './tree-swing.ts'
 import type { Player } from './types.ts'
 import { floorAt, seats, walkable } from './venue.ts'
 
 const key = 'party-position'
 
-export function restorePosition(player: Player) {
+export type SavedView = { yaw: number; pitch: number; zoom: number; previousZoom?: number }
+
+export function restorePosition(player: Player): { view?: SavedView } | undefined {
   try {
-    const { x, z, turn, seated } = JSON.parse(localStorage.getItem(key) ?? '{}')
-    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(turn) || !walkable(x, z)) return false
+    const { x, z, turn, seated, view } = JSON.parse(localStorage.getItem(key) ?? '{}')
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(turn) || !walkable(x, z)) return undefined
     const outdoor = seated === true && z > 0 ? yardSeats.find(s => s.position[0] === x && s.position[2] === z) : undefined
     const seat = outdoor?.position ?? (seated === true && seats.find(s => s[0] === x && s[2] === z))
     player.position[0] = x
@@ -20,20 +23,23 @@ export function restorePosition(player: Player) {
       player.seated = true
       player.seatPose = outdoor?.stool === false ? 'bench' : 'chair'
     }
-    return true
+    if (!Number.isFinite(view?.yaw) || !Number.isFinite(view.pitch) || !Number.isFinite(view.zoom)) return {}
+    return { view }
   } catch {
-    return false
+    return undefined
   }
 }
 
-export function trackPosition(player: Player, signal: AbortSignal) {
+export function trackPosition(player: Player, signal: AbortSignal, readView: () => SavedView) {
   let last = '', next = 0
   function save() {
-    // Rejoin beside the swing without reclaiming a shared seat.
-    const riding = player.seatPose === 'swing'
-    const x = riding ? besideSwing.x : player.position[0]
-    const z = riding ? besideSwing.z : player.position[2]
-    const data = JSON.stringify({ x, z, turn: player.turn, seated: !!player.seated && !riding })
+    // Rejoin beside shared seats without displacing another guest.
+    const [px, , pz] = player.position
+    const beside = player.seatPose === 'swing' ? nearestSwing(px, pz).beside
+      : player.seated && onBuddhaLap(px, pz) ? buddha.beside : undefined
+    const x = beside?.x ?? player.position[0]
+    const z = beside?.z ?? player.position[2]
+    const data = JSON.stringify({ x, z, turn: player.turn, seated: !!player.seated && !beside, view: readView() })
     if (data === last) return
     try {
       localStorage.setItem(key, data)

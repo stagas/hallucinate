@@ -6,6 +6,7 @@ flat in vec4 surface;
 flat in int kind;
 uniform sampler2D title;
 uniform sampler2D menu;
+uniform float menuSize;
 uniform bool playing;
 uniform vec3 eye;
 uniform vec3 screen;
@@ -25,7 +26,7 @@ void main() {
   vec3 tint = surface.rgb;
   if (kind == 5) {
     vec2 cell = vec2(mod(tint.z,6.),floor(tint.z/6.));
-    vec2 uv = .5 + (tint.xy - p.xy) / (8.4 * .059 * .82);
+    vec2 uv = .5 + (tint.xy - p.xy) / menuSize;
     pixel = texture(menu,(cell + uv)/vec2(6.,4.));
     return;
   }

@@ -7,15 +7,17 @@ import { createPlayerMotion } from '../src/player-motion.ts'
 import { openAirPlacement } from '../src/open-air.ts'
 import { growTree } from '../src/tree-geometry.ts'
 import { rotateTree, tree, uplights } from '../src/tree-site.ts'
-import { besideSwing, createTreeSwing, onSwingArc, swing, swingPosition } from '../src/tree-swing.ts'
+import { anchors, besideSwing, createTreeSwing, onSwingArc, swing, swingPosition } from '../src/tree-swing.ts'
 import type { Vec3 } from '../src/types.ts'
 import { walkable } from '../src/venue.ts'
 
 test('the tree stands on the left when walking out, blocking movement and camera rays through its trunk', () => {
   const { x, z, radius } = tree
-  expect(x).toBeGreaterThan(0)
-  expect(z).toBeGreaterThan(0)
-  expect(swing.turn).toBeCloseTo(Math.atan2(openAirPlacement.x - swing.x, openAirPlacement.z - swing.z), 5)
+  expect([x, z, tree.scale]).toEqual([16.5, 23.7, .7])
+  expect(swing.pivot - swing.length).toBeCloseTo(.65)
+  for (const seat of anchors) {
+    expect(seat.turn).toBeCloseTo(Math.atan2(openAirPlacement.x - seat.x, openAirPlacement.z - seat.z), 5)
+  }
   expect(walkable(x, z)).toBeFalse()
   const p: Vec3 = [x, characterSoleHeight, z - 5]
   createPlayerMotion(p).move(2, 0, 5)
@@ -36,22 +38,23 @@ test('tree mesh has valid triangles and a tapered crown inside its culling bound
     const kind = vertices[i + 9]
     if (kind >= 2 && kind <= 6) {
       const centers = kind === 2 ? fixtures : [fixtures[kind - 3]]
-      expect(centers.some(([x, z]) => Math.hypot(vertices[i] - x, vertices[i + 2] - z) < .291)).toBeTrue()
+      expect(centers.some(([x, z]) => Math.hypot(vertices[i] - x, vertices[i + 2] - z) < .291 * tree.scale)).toBeTrue()
     }
+    if (kind >= 7) continue
     height = Math.max(height, vertices[i + 1])
     width = Math.max(width, Math.abs(vertices[i]), Math.abs(vertices[i + 2]))
     if (vertices[i + 9] === 1) {
       const radius = Math.hypot(vertices[i], vertices[i + 2])
-      if (vertices[i + 1] < 10) lower = Math.max(lower, radius)
-      if (vertices[i + 1] > 20) upper = Math.max(upper, radius)
+      if (vertices[i + 1] < 10 * tree.scale) lower = Math.max(lower, radius)
+      if (vertices[i + 1] > 14 * tree.scale) upper = Math.max(upper, radius)
     }
   }
-  expect(lower).toBeGreaterThan(18)
+  expect(lower).toBeCloseTo(13.85 * .8, 1)
   expect(upper).toBeGreaterThan(0)
   expect(upper).toBeLessThan(lower * .5)
-  expect(height).toBeGreaterThan(20)
-  expect(height).toBeLessThan(31)
-  expect(width).toBeLessThan(22)
+  expect(height).toBeCloseTo(19.70 * .7, 1)
+  expect(height).toBeLessThan(22 * tree.scale)
+  expect(width).toBeLessThan(18 * tree.scale)
 })
 
 test('the tree swing carries a single rider on taut ropes and coasts to rest when vacated', () => {

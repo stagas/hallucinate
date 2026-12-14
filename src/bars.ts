@@ -28,7 +28,7 @@ export const drinks = [
   '🍦'
 ]
 export const tileZ = -.90
-export const tileSize = 8.4 * .059 * .82
+export const tileSize = menuSize
 export const barTiles: { x: number; y: number; index: number }[] = []
 export const barCenters: number[] = []
 

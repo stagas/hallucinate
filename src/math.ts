@@ -298,3 +298,10 @@ export function deleteOldest(map: Map<unknown, unknown>) {
   const oldest = map.keys().next()
   if (!oldest.done) map.delete(oldest.value)
 }
+
+export function seededRandom(seed: number) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+}

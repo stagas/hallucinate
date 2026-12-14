@@ -19,3 +19,16 @@ export function emojiReactionFromMessage(text: string) {
 
   return emojiPattern.test(body) ? body : undefined
 }
+
+const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : undefined
+
+export function isEmojiOnly(text: string) {
+  if (!graphemes) return !!emojiReactionFromMessage(text)
+  let found = false
+  for (const { segment } of graphemes.segment(text)) {
+    if (!segment.trim()) continue
+    if (!emojiPattern.test(segment)) return false
+    found = true
+  }
+  return found
+}

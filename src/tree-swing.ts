@@ -1,71 +1,80 @@
 import { characterSoleHeight } from './character-data.ts'
-import { rotateTree, tree } from './tree-site.ts'
+import { openAirPlacement } from './open-air.ts'
+import { branch, rotateTree, tree } from './tree-site.ts'
 import type { Player, Vec3 } from './types.ts'
 
-// Between the third and fourth joints on the low branch growing towards -Z.
-// The axle runs along the branch, facing the rider out towards the stage.
-const pivot = 5.84
-const [dx, dz] = rotateTree(-.05, -5.71)
-export const swing = {
-  x: tree.x + dx,
-  z: tree.z + dz,
-  turn: tree.yaw + Math.atan2(1.72, .30),
-  pivot,
-  length: pivot - .65,
-  halfWidth: .365
+// Each axle follows the segment between joints three and four of a low bough.
+function anchor(x: number, z: number, height: number, branchTurn: number, slope: number) {
+  const [dx, dz] = rotateTree(x, z)
+  const pivot = height * tree.scale
+  const turn = Math.atan2(openAirPlacement.x - tree.x - dx, openAirPlacement.z - tree.z - dz)
+  const mountingAngle = tree.yaw + branchTurn - turn
+  const sin = Math.sin(turn), cos = Math.cos(turn)
+  const step = dx * cos - dz * sin > 0 ? .86 : -.86
+  const beside = { x: tree.x + dx + step * cos, z: tree.z + dz - step * sin }
+  return { x: tree.x + dx, z: tree.z + dz, turn, pivot, length: pivot - .65, halfWidth: .365, sin, cos, slope, mountingAngle, beside }
 }
-const sin = Math.sin(swing.turn), cos = Math.cos(swing.turn)
-const gravity = 9.81 / swing.length
+
+export const swing = anchor(branch.x, branch.z, 5.84, branch.turn, .205)
+export const anchors = [swing, anchor(-3.2255, 4.698, 5.229, Math.atan2(1.392, .803), -.142)]
+export const besideSwing = swing.beside
 const amplitude = .49
 
-export function swingAngle(x: number, y: number, z: number) {
-  return Math.atan2((x - swing.x) * sin + (z - swing.z) * cos, swing.pivot - y)
+export function nearestSwing(x: number, z: number) {
+  const [a, b] = anchors
+  return (x - a.x) ** 2 + (z - a.z) ** 2 < (x - b.x) ** 2 + (z - b.z) ** 2 ? a : b
 }
 
-export function swingPosition(p: Vec3, angle: number) {
-  const offset = swing.length * Math.sin(angle)
-  p[0] = swing.x + sin * offset
-  p[1] = swing.pivot - swing.length * Math.cos(angle)
-  p[2] = swing.z + cos * offset
+export function swingAngle(x: number, y: number, z: number, site = nearestSwing(x, z)) {
+  return Math.atan2((x - site.x) * site.sin + (z - site.z) * site.cos, site.pivot - y)
+}
+
+export function swingPosition(p: Vec3, angle: number, site = swing) {
+  const offset = site.length * Math.sin(angle)
+  p[0] = site.x + site.sin * offset
+  p[1] = site.pivot - site.length * Math.cos(angle)
+  p[2] = site.z + site.cos * offset
 }
 
 export function onSwingArc(x: number, y: number, z: number) {
-  const angle = swingAngle(x, y, z)
+  const site = nearestSwing(x, z)
+  const angle = swingAngle(x, y, z, site)
   const p: Vec3 = [0, 0, 0]
-  swingPosition(p, angle)
+  swingPosition(p, angle, site)
   return Math.abs(angle) < amplitude + .03 && Math.hypot(p[0] - x, p[1] - y, p[2] - z) < .03
 }
 
-export const besideSwing = { x: swing.x + .86 * cos, z: swing.z - .86 * sin }
-
-function leaveSwing(player: Player) {
+function leaveSwing(player: Player, site: typeof swing) {
   const p = player.position
   // Step clear of the ropes, on the side away from the trunk.
-  p[0] += besideSwing.x - swing.x
-  p[2] += besideSwing.z - swing.z
+  p[0] += site.beside.x - site.x
+  p[2] += site.beside.z - site.z
   p[1] = characterSoleHeight
   player.seated = false
   player.seatPose = undefined
 }
 
-export function createTreeSwing() {
+export function createTreeSwing(site = swing) {
+  const gravity = 9.81 / site.length
+  const maxSpeed = Math.sqrt(2 * gravity * (1 - Math.cos(amplitude)))
   const seat: Vec3 = [0, 0, 0]
-  swingPosition(seat, 0)
+  swingPosition(seat, 0, site)
   let angle = 0, speed = 0
   let rider: Player | undefined
   let remoteTarget: number | undefined
   function place() {
-    swingPosition(seat, angle)
+    swingPosition(seat, angle, site)
     if (!rider) return
     const p = rider.position
     p[0] = seat[0]
     p[1] = seat[1]
     p[2] = seat[2]
-    rider.turn = swing.turn
+    rider.turn = site.turn
     rider.seated = true
     rider.seatPose = 'swing'
   }
   return {
+    site,
     get rider() {
       return rider
     },
@@ -73,7 +82,7 @@ export function createTreeSwing() {
       return angle
     },
     near(p: Vec3) {
-      return Math.hypot(p[0] - seat[0], p[2] - seat[2]) < 1.55 || (!!rider && Math.hypot(p[0] - swing.x, p[2] - swing.z) < 1.55)
+      return Math.hypot(p[0] - seat[0], p[2] - seat[2]) < 1.55 || (!!rider && Math.hypot(p[0] - site.x, p[2] - site.z) < 1.55)
     },
     sit(player: Player) {
       if (rider) return
@@ -88,13 +97,13 @@ export function createTreeSwing() {
       if (rider !== player) return
       rider = undefined
       remoteTarget = undefined
-      leaveSwing(player)
+      leaveSwing(player, site)
     },
     receive(player: Player, x: number, y: number, z: number) {
       // The server awards simultaneous attempts to the first arrival.
-      remoteTarget = swingAngle(x, y, z)
+      remoteTarget = swingAngle(x, y, z, site)
       if (rider !== player) {
-        if (rider) leaveSwing(rider)
+        if (rider) leaveSwing(rider, site)
         rider = player
         angle = remoteTarget
         speed = 0
@@ -106,7 +115,7 @@ export function createTreeSwing() {
         // Interpolate the angle, never the chord through the pendulum arc.
         const delta = (remoteTarget - angle) * (1 - Math.exp(-16 * dt))
         if (dt > 0) speed += (delta / dt - speed) * (1 - Math.exp(-8 * dt))
-        speed = Math.max(-.67, Math.min(.67, speed))
+        speed = Math.max(-maxSpeed, Math.min(maxSpeed, speed))
         angle += delta
       } else if (rider || angle || speed) {
         // Pump in proportion to the missing energy. An empty swing coasts to rest.

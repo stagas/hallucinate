@@ -1,15 +1,23 @@
-import { swing } from './tree-swing.ts'
+import { tree } from './tree-site.ts'
+import { anchors } from './tree-swing.ts'
 import type { Vec3 } from './types.ts'
 
 // Positions are in the swing's frame, with the origin on the suspension axis.
 // Bake the red and violet highlights into the ropes, fittings and timber.
 export function addTreeSwing(vertices: number[], indices: number[]) {
+  for (const [index, site] of anchors.entries()) addSeat(vertices, indices, site, index)
+}
+
+function addSeat(vertices: number[], indices: number[], swing: typeof anchors[number], index: number) {
   const tau = Math.PI * 2
   const rope: Vec3 = [.87, .58, .35], brass: Vec3 = [1, .68, .26], iron: Vec3 = [.28, .21, .23]
   const wood: Vec3 = [.86, .40, .16]
   const y = -swing.length
+  // Keep the clamps aligned with the wood while the hinges face the stage.
+  const c = Math.cos(swing.mountingAngle), s = Math.sin(swing.mountingAngle)
   function vertex(x: number, h: number, z: number, color: Vec3, light: number, u = 0, v = 0, kind = 7, moving = true) {
-    vertices.push(x, h, z, color[0] * light, color[1] * light * .87, (color[2] + .16) * light, u, v, Number(moving), kind)
+    if (!moving && h > .055) [x, z] = [c * x + s * z, c * z - s * x]
+    vertices.push(x, h, z, color[0] * light, color[1] * light * .87, (color[2] + .16) * light, u, v, Number(moving), kind + index * 10)
   }
   function connect(i: number, stride: number) {
     indices.push(i - stride - 1, i - stride, i, i - stride - 1, i, i - 1)
@@ -17,13 +25,12 @@ export function addTreeSwing(vertices: number[], indices: number[]) {
 
   for (const sign of [-1, 1]) {
     const x = swing.halfWidth * sign
-    // The branch climbs by .205 m per metre and tapers towards its tip.
-    const center = .518 + .205 * x, radius = .309 - .035 * x
+    const center = .518 * tree.scale + swing.slope * x, radius = .309 * tree.scale - .035 * x * Math.sign(swing.slope)
     for (let j = 0; j <= 32; j++) {
       const t = tau * j / 32
       for (const edge of [-1, 1]) {
         const d = edge * .052
-        vertex(x + d, center + .205 * d + radius * Math.cos(t), radius * Math.sin(t), rope, .64 + .24 * Math.sin(t), 0, 0, 7, false)
+        vertex(x + d, center + swing.slope * d + radius * Math.cos(t), radius * Math.sin(t), rope, .64 + .24 * Math.sin(t), 0, 0, 7, false)
       }
       if (j) connect(vertices.length / 10 - 1, 2)
     }

@@ -3,7 +3,7 @@ import type { Point, Vec3 } from './types.ts'
 // Berghain's front facade is the local X axis. The dance floor is at Y = 0.
 // Dimensions from Berlin way/25649554, with the 0.6 m ceiling inset.
 const width = 37.86, depth = 76.5, height = 22.7
-export const doorX = width * .04
+export const doorX = 0
 export const hall = {
   door: [doorX, 0] as Point,
   normal: [0, 1] as Point,

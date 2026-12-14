@@ -1,0 +1,134 @@
+import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
+import fragment from './glsl/grass.frag'
+import vertex from './glsl/grass.vert'
+import type { buildGrassField } from './grass-field.ts'
+import { seededRandom } from './math.ts'
+import { stageFrame } from './open-air.ts'
+import type { Vec3 } from './types.ts'
+import { createProgram, programUniformLocation } from './webgl.ts'
+
+const patchSize = 2
+// Each layer adds tufts between the previous layer's blades. The per-blade
+// fade finishes before its patch can leave the draw list.
+export const grassLayers = [
+  { cells: 4, reach: 15 },
+  { cells: 7, reach: 9.5 },
+  { cells: 10, reach: 6 }
+]
+
+function bladePatch(cells: number) {
+  const random = seededRandom(137 * cells)
+  // Three diverging blades per tuft, one opaque triangle per blade.
+  const data = new Float32Array(cells * cells * 3 * 3 * 8)
+  let offset = 0
+  for (let i = 0; i < cells * cells; i++) {
+    const x = (i % cells + random()) / cells
+    const z = (Math.floor(i / cells) + random()) / cells
+    const angle = random() * Math.PI * 2, size = .147 + random() * .166
+    for (let blade = 0; blade < 3; blade++) {
+      const a = angle + blade * 2.094 + random() * .68
+      const length = size * (.64 + random() * .5), lean = length * (.14 + random() * .65)
+      const width = .026 + random() * .027, tint = random()
+      const dx = Math.cos(a) * lean, dz = Math.sin(a) * lean
+      for (let side = -1; side <= 1; side++) {
+        data.set([x, z, length, tint, dx, dz, width, side], offset)
+        offset += 8
+      }
+    }
+  }
+  return data
+}
+
+export function visiblePatches(camera: CameraMatrix, eye: Vec3, reach: number, offsets: Float32Array) {
+  const [x, y, z] = eye
+  if (y >= reach) return 0
+  const range = reach * reach - y * y
+  let count = 0
+  for (let v = Math.floor((z - reach) / patchSize) * patchSize; v < z + reach; v += patchSize) {
+    const dz = Math.max(0, v - z, z - v - patchSize)
+    for (let u = Math.floor((x - reach) / patchSize) * patchSize; u < x + reach; u += patchSize) {
+      const dx = Math.max(0, u - x, x - u - patchSize)
+      if (dx * dx + dz * dz >= range) continue
+      if (!boundsInFrustum(camera.frustum, u - .8, 0, v - .8, u + patchSize + .8, .5, v + patchSize + .8)) continue
+      offsets[count++] = u
+      offsets[count++] = v
+    }
+  }
+  return count / 2
+}
+
+export async function createGrass(gl: WebGL2RenderingContext, sky: WebGLProgram, signal: AbortSignal) {
+  const worker = new Worker(new URL('./grass-worker.ts', import.meta.url), { type: 'module' })
+  const field = new Promise<ReturnType<typeof buildGrassField>>((resolve, reject) => {
+    worker.onmessage = event => resolve(event.data)
+    worker.onerror = event => reject(new Error(event.message))
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }).finally(() => worker.terminate())
+  const program = createProgram(gl, vertex, fragment)
+  const u = (name: string) => programUniformLocation(gl, program, name)
+  gl.useProgram(program)
+  gl.uniform1f(u('patchSize'), patchSize)
+  const batches = grassLayers.map(({ cells, reach }) => {
+    const vao = gl.createVertexArray()
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    const patch = bladePatch(cells)
+    gl.bufferData(gl.ARRAY_BUFFER, patch, gl.STATIC_DRAW)
+    for (const slot of [0, 1]) {
+      gl.enableVertexAttribArray(slot)
+      gl.vertexAttribPointer(slot, 4, gl.FLOAT, false, 32, slot * 16)
+    }
+    const instances = gl.createBuffer()
+    gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+    const offsets = new Float32Array(2 * (Math.ceil(reach * 2 / patchSize) + 1) ** 2)
+    gl.bufferData(gl.ARRAY_BUFFER, offsets.byteLength, gl.DYNAMIC_DRAW)
+    gl.enableVertexAttribArray(2)
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 8, 0)
+    gl.vertexAttribDivisor(2, 1)
+    return { vao, instances, offsets, reach, count: patch.length / 8 }
+  })
+  gl.bindVertexArray(null)
+  const { tile, size, map, width, height, texelsPerMeter } = await field
+  for (const shader of [sky, program]) {
+    gl.useProgram(shader)
+    const location = (name: string) => programUniformLocation(gl, shader, name)
+    gl.uniform1i(location('meadow'), 1)
+    gl.uniform1i(location('yardLight'), 2)
+    gl.uniform4f(location('stageFrame'), ...stageFrame)
+    gl.uniform2f(location('yardScale'), texelsPerMeter / width, texelsPerMeter / height)
+  }
+  const surface = gl.createTexture(), lighting = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, surface)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, tile)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  gl.generateMipmap(gl.TEXTURE_2D)
+  gl.bindTexture(gl.TEXTURE_2D, lighting)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, map)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+
+  return (camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3) => {
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, lighting)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, surface)
+    gl.activeTexture(gl.TEXTURE0)
+    if (eye[1] >= grassLayers[0].reach) return
+    gl.useProgram(program)
+    gl.uniform1f(u('windTime'), time)
+    gl.uniform3fv(u('feet'), feet)
+    gl.uniform3fv(u('eye'), eye)
+    gl.uniform2f(u('right'), camera.right[0], camera.right[2])
+    gl.uniformMatrix4fv(u('viewProjection'), false, camera.viewProjection)
+    for (const { vao, instances, offsets, reach, count } of batches) {
+      const patches = visiblePatches(camera, eye, reach, offsets)
+      if (!patches) continue
+      gl.uniform1f(u('reach'), reach)
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, offsets, 0, patches * 2)
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, count, patches)
+    }
+  }
+}

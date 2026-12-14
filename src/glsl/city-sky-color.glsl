@@ -79,6 +79,6 @@ void drawSky() {
   float moonDisc = discMask(moonDistance, moonRadius);
   vec3 color = groundHorizon(ray, skyGradient(ray) + cityHorizonGlow(ray.y, cityNight));
   // Let scene geometry occlude the sun and moon instead of clipping them at eye level.
-  color = skyRadiance(ray, color, moonDistance, moonDisc);
+  if (ray.y > 0.) color = skyRadiance(ray, color, moonDistance, moonDisc);
   pixel = vec4(color, 1.0);
 }

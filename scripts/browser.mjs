@@ -115,6 +115,22 @@ try {
   assert.equal(await phone.locator('#message').inputValue(), '')
   await snapshot(desktop, 'global-chat')
   await snapshot(phone, 'phone-chat')
+  async function sendChat(sender, receiver, text) {
+    await sender.locator('#message').fill(text)
+    await sender.locator('#message').press('Enter')
+    await receiver.locator('#messages li').last().filter({ hasText: text }).waitFor()
+  }
+  await sendChat(desktop, phone, '❤️')
+  await sendChat(desktop, phone, '👍🏽🪩')
+  await sendChat(phone, desktop, '🔥')
+  await sendChat(desktop, phone, '🥳')
+  await sendChat(desktop, phone, 'hello 👋')
+  await sendChat(desktop, phone, '🎵')
+  for (const page of [desktop, phone]) {
+    const rows = await page.locator('#messages li').allTextContents()
+    assert.equal(rows.length, 8)
+    assert.deepEqual(rows.slice(3).map(row => row.split('  ')[1]), ['❤️ 👍🏽🪩', '🔥', '🥳', 'hello 👋', '🎵'])
+  }
   await phone.locator('#close-chat').tap()
   await phone.setViewportSize({ width: 844, height: 390 })
   await phone.locator('[data-symbol=x]').tap()
@@ -160,7 +176,7 @@ try {
           frames: deltas.length,
           fps: +(360000 / (frames.at(-1) - frames[0])).toFixed(1),
           p95ms: +deltas[341].toFixed(1),
-          videoVisible: document.querySelector('#berghain-video-wall').style.clipPath.startsWith('polygon')
+          videoVisible: Array.from(document.querySelectorAll('#berghain-video-wall,#open-air-video-wall')).some(wall => wall.style.clipPath.startsWith('polygon'))
         }
       })
       console.log(label, frameStats)

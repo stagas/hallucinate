@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import playlist from '../server/berghain-playlist.json'
 import { createCrowd, indoorDancerCount, partyDancers, spawnZ } from '../src/actors.ts'
-import { barTiles, drinks, pickDrink, tileZ } from '../src/bars.ts'
+import { barCenters, barTiles, drinks, pickDrink, tileZ } from '../src/bars.ts'
 import { hall } from '../src/berghain.ts'
 import { readBinaryResponse } from '../src/binary-response.ts'
+import { buddha } from '../src/buddha.ts'
 import { accessories, characterAgeIndex, normalizePlayerStyle, streetLooks, validatePlayerStyle } from '../src/character-style.ts'
 import { C_CHAT, C_NICKNAME, decodeChatMessage, decodeNickname, encodeClientChat, S_CHAT, S_CHAT_HISTORY, S_NICKNAME } from '../src/chat-protocol.ts'
 import { berghainPlaybackRoute, type ClubPlayback } from '../src/club-playback.ts'
@@ -29,7 +30,7 @@ import {
   S_SPAWN,
   sceneToProtocol
 } from '../src/protocol.ts'
-import { swing } from '../src/tree-swing.ts'
+import { anchors, swing } from '../src/tree-swing.ts'
 import { floorAt, inside, orbitDistance, screen, seats, stageFront, stageTop, worldLimit } from '../src/venue.ts'
 
 const storage = mkdtempSync(join(tmpdir(), 'party-test-'))
@@ -278,6 +279,16 @@ test('dancers entering view replace the previous meshes even within the same dan
   expect(batch.begin()).toBeTrue()
 })
 
+test('the entrance bisects the facade and the indoor bars mirror each other', () => {
+  expect(hall.door).toEqual([0, 0])
+  const center = (hall.width + hall.doorWidth) / 4
+  expect(barCenters).toEqual([-center, center])
+  for (let i = 0; i < 5; i++) expect(seats[i][0]).toBeCloseTo(-seats[9 - i][0])
+  for (const tile of barTiles.slice(0, 24)) {
+    expect(barTiles.slice(24).some(other => other.y === tile.y && other.x === -tile.x)).toBeTrue()
+  }
+})
+
 test('both indoor bars offer the same 24 drinks from nearby shelf hits', () => {
   expect(staffForBars()).toHaveLength(3)
   expect(barTiles).toHaveLength(48)
@@ -342,6 +353,12 @@ test('one guest owns the tree swing until they get off or disconnect', async () 
   try {
     a.socket.send(ride)
     expect(decodeServerMotion(await b.take(S_MOTION)).seatedPose).toBe('swing')
+    const second = anchors[1]
+    b.socket.send(encodeClientMotion({
+      ...motion, idleClipIndex: 0, seatedPose: 'swing',
+      x: sceneToProtocol(second.x), y: sceneToProtocol(second.z), height: sceneToProtocol(second.pivot - second.length)
+    }))
+    expect(decodeServerMotion(await a.take(S_MOTION)).seatedPose).toBe('swing')
     b.socket.send(ride)
     expect(decodeServerMotion(await a.take(S_MOTION)).seatedPose).toBeUndefined()
     const c = await joinRoom('Gamma')
@@ -360,6 +377,33 @@ test('one guest owns the tree swing until they get off or disconnect', async () 
     } finally {
       c.socket.close()
     }
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})
+
+test('the first guest to sit on the Buddha keeps the lap until they leave', async () => {
+  const a = await joinRoom('Alpha')
+  const b = await joinRoom('Beta')
+  const [x, y, z] = buddha.seat.position
+  const sit = encodeClientMotion({
+    ...motion, seatedPose: 'bench', idleClipIndex: 0,
+    x: sceneToProtocol(x), height: sceneToProtocol(y), y: sceneToProtocol(z)
+  })
+  try {
+    a.socket.send(sit)
+    b.socket.send(sit)
+    const atB = decodeServerMotion(await b.take(S_MOTION))
+    const atA = decodeServerMotion(await a.take(S_MOTION))
+    const [winner, loser, seated, standing] = atB.seatedPose ? [a, b, atB, atA] : [b, a, atA, atB]
+    expect(seated.seatedPose).toBe('bench')
+    expect(standing.seatedPose).toBeUndefined()
+    expect([standing.x, standing.y]).toEqual([sceneToProtocol(buddha.beside.x), sceneToProtocol(buddha.beside.z)])
+    winner.socket.send(encodeClientMotion(motion))
+    expect(decodeServerMotion(await loser.take(S_MOTION)).seatedPose).toBeUndefined()
+    loser.socket.send(sit)
+    expect(decodeServerMotion(await winner.take(S_MOTION)).seatedPose).toBe('bench')
   } finally {
     a.socket.close()
     b.socket.close()

@@ -38,7 +38,6 @@ export function buildOpenAirStage() {
     const low = y > deckHeight ? deckHeight : 0
     box(u, (y + low) / 2, v, w * 2, y - low, d * 2, black)
   }
-  addQuad(mesh, [-20, 0, -4], [20, 0, -4], [20, 0, 34], [-20, 0, 34], black, 0, 2)
   panel(0, (bottom + top) / 2, 0, half * 2, top - bottom, black, 0, 1)
   for (const y of [bottom - .16, top + .16]) box(0, y, .07, 19.65, .065, .09, steel, 2, 3)
   for (const y of [top + .42, top + 1.33]) box(0, y, .36, 21.5, .15, .53, steel)

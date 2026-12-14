@@ -1,17 +1,10 @@
-import { add, cross, normalize, scale, smoothstep, subtract } from './math.ts'
-import { treeCos, treeSin, uplights } from './tree-site.ts'
+import { add, cross, normalize, scale, seededRandom, smoothstep, subtract } from './math.ts'
+import { tree, treeCos, treeSin, uplights } from './tree-site.ts'
 import { addTreeSwing } from './tree-swing-mesh.ts'
 import type { Vec3 } from './types.ts'
 
 const tau = Math.PI * 2
 const up: Vec3 = [0, 1, 0]
-export function treeRandom(seed: number) {
-  return () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    return seed / 4294967296
-  }
-}
-
 function perpendicular(axis: Vec3) {
   return normalize(cross(axis, Math.abs(axis[1]) < .9 ? up : [0, 0, 1]))
 }
@@ -21,7 +14,7 @@ function radial(a: Vec3, b: Vec3, angle: number) {
 }
 
 export function growTree() {
-  const random = treeRandom(5793)
+  const random = seededRandom(5793)
   const jitter = () => random() * 2 - 1
   const vertices: number[] = [], indices: number[] = []
   function vertex(p: Vec3, n: Vec3, u: number, v: number, shade: number, kind: number) {
@@ -95,7 +88,11 @@ export function growTree() {
     const ratio = spread * Math.hypot(x, z) / radius
     const stretch = spread / (1 + ratio ** 8) ** .125
     const factor = 1 + (stretch - 1) * smoothstep(3, 6, y)
-    return [x * factor, y + Math.max(0, y - 9) * .13, z * factor]
+    // Leave the swing-bearing sections intact and draw in the outer forks.
+    const distance = Math.hypot(x, z) * factor
+    const width = factor * (1 - .225 * Math.max(smoothstep(7, 17, distance), smoothstep(7, 15, y)))
+    const top = y + Math.max(0, y - 9) * .13
+    return [x * width, top - .41 * Math.max(0, top - 6.4), z * width]
   }
 
   // Each spray curves down under its own weight along a terminal twig.
@@ -193,6 +190,7 @@ export function growTree() {
   for (let i = 0; i < vertices.length; i += 10) {
     const x = vertices[i], z = vertices[i + 2]
     vertices[i] = treeCos * x + treeSin * z
+    vertices[i + 1] *= tree.scale
     vertices[i + 2] = treeCos * z - treeSin * x
   }
   addTreeSwing(vertices, indices)

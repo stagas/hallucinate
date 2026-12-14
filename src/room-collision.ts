@@ -1,12 +1,12 @@
 import { doorX, hall } from './berghain.ts'
 import { characterHeight, characterSoleHeight } from './character-data.ts'
-import { lounges, yardSolids } from './courtyard.ts'
+import { seatingGroups, yardSolids } from './courtyard.ts'
 import { stageBoxes, stageDistanceSq } from './open-air.ts'
 import { type CollisionEdge, slideCircle } from './slide-circle.ts'
 import type { DoorObstacle } from './swing-doors.ts'
-import { atTrunk, tree } from './tree-site.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { solids } from './venue.ts'
+import { nearProp, roundProps } from './yard-obstacles.ts'
 
 // CityVibe's pedestrianObstacle is a 24 cm square. The moving avatar is
 // the circle. The contact query includes 1 cm of padding beyond its radius.
@@ -29,11 +29,13 @@ export function sameLevel(y: number, actor: Player, height: number) {
 type Box = { left: number; right: number; back: number; front: number; radius: number }
 const boxes: Box[] = [], edges: CollisionEdge[] = []
 
-const base = Array.from({ length: 16 }, (_, i): Point => {
-  const angle = i * Math.PI / 8
-  return [tree.x + tree.radius * Math.cos(angle), tree.z + tree.radius * Math.sin(angle)]
+const roundBases = roundProps.map(prop => {
+  const base = Array.from({ length: 16 }, (_, i): Point => {
+    const angle = i * Math.PI / 8
+    return [prop.x + prop.radius * Math.cos(angle), prop.z + prop.radius * Math.sin(angle)]
+  })
+  return { prop, outline: base.map((a, i) => ({ a, b: base[(i + 1) % base.length], radius: 0 })) }
 })
-const trunkEdges = base.map((a, i) => ({ a, b: base[(i + 1) % base.length], radius: 0 }))
 
 const frontWall: CollisionEdge[] = [
   { a: [-hall.width / 2, 0], b: [doorX - hall.doorWidth / 2, 0], radius: obstacleRadius },
@@ -61,16 +63,17 @@ export function collideRoom(
   for (const solid of (oz > 1 ? yardSolids : solids)) {
     if (solid.top > from[1] - characterSoleHeight + step) add(solid.x, solid.z, solid.w, solid.d, propRadius)
   }
-  if (oz > 1) for (const group of lounges) {
-    const reach = 4 + propRadius
+  if (oz > 1) for (const group of seatingGroups) {
+    const reach = group.sofaRadius + 1.5 + propRadius
     if (group.x < left - reach || group.x > right + reach || group.z < back - reach || group.z > front + reach) continue
     for (const { top, corners } of group.furniture) {
       if (top <= from[1] - characterSoleHeight + step) continue
       for (let i = 0; i < 4; i++) edges.push({ a: corners[i], b: corners[(i + 1) % 4], radius: propRadius })
     }
   }
-  if (atTrunk(ox, oz, 2)) {
-    for (const edge of trunkEdges) {
+  for (const { prop, outline } of roundBases) {
+    if (!nearProp(prop, ox, oz, 2)) continue
+    for (const edge of outline) {
       edge.radius = propRadius
       edges.push(edge)
     }

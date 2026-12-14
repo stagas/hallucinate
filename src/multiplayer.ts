@@ -1,4 +1,5 @@
 import { createPlayer, spawnZ, updateDog } from './actors.ts'
+import { onBuddhaLap } from './buddha.ts'
 import { resolvePlayerStyle } from './character-style.ts'
 import {
   C_CHAT,
@@ -33,7 +34,7 @@ import {
   sceneToProtocol,
   type ServerMotionPacket
 } from './protocol.ts'
-import { createTreeSwing } from './tree-swing.ts'
+import { anchors, createTreeSwing, nearestSwing } from './tree-swing.ts'
 import type { Player, Vec3 } from './types.ts'
 
 type Events = {
@@ -48,7 +49,7 @@ const motionInterval = 1000 / 15
 
 export function connect(local: Player, nickname: string, crowd: Player[], restored: boolean, events: Events, signal: AbortSignal) {
   const peers = new Map<number, Peer>(), names = new Map<number, string>()
-  const swing = createTreeSwing()
+  const swings = anchors.map(createTreeSwing)
   const encode = createClientMotionEncoder()
   let socket: WebSocket, self = 0, delay = 500, next = 0
   let firstJoin = true
@@ -112,9 +113,17 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
     peer.heading = heading
     peer.moving = packet.moving
     peer.jump = packet.jumpTime
-    if (packet.seatedPose === 'swing') swing.receive(peer, x, y, z)
+    const site = packet.seatedPose === 'swing' ? nearestSwing(x, z) : undefined
+    for (const ride of swings) if (ride.site !== site) ride.release(peer)
+    if (site) swings.find(ride => ride.site === site)!.receive(peer, x, y, z)
     else {
-      swing.release(peer)
+      // Snap across the solid base so the seat is occupied as soon as the packet arrives.
+      if (packet.seatedPose && onBuddhaLap(x, z) || peer.seated && onBuddhaLap(peer.position[0], peer.position[2])) {
+        peer.position[0] = x
+        peer.position[1] = y
+        peer.position[2] = z
+        peer.turn = heading
+      }
       peer.seatPose = packet.seatedPose === 'chair' || packet.seatedPose === 'bench' ? packet.seatedPose : undefined
       peer.seated = !!peer.seatPose
     }
@@ -192,7 +201,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
         case S_LEAVE: {
           const id = decodeLeave(view)
           const peer = peers.get(id)
-          if (peer) swing.release(peer)
+          if (peer) for (const swing of swings) swing.release(peer)
           peers.delete(id)
           names.delete(id)
           events.leave(id)
@@ -208,7 +217,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       if (signal.aborted) return
       pushes.clear()
       self = 0
-      if (swing.rider) swing.release(swing.rider)
+      for (const swing of swings) if (swing.rider) swing.release(swing.rider)
       peers.clear()
       names.clear()
       events.status(0)
@@ -227,7 +236,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
   return {
     peers,
     names,
-    swing,
+    swings,
     pushDoor(index: number, angle: number) {
       if (self) pushes.set(index, angle)
     },
@@ -251,7 +260,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       send(stamp)
       const blend = 1 - Math.exp(-19 * dt)
       for (const actor of peers.values()) {
-        if (actor === swing.rider) {
+        if (actor.seatPose === 'swing') {
           actor.mode = 'stand'
           actor.motionBlend = 0
           continue

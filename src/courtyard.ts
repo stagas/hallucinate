@@ -1,5 +1,7 @@
+import { buddha, onBuddhaLap } from './buddha.ts'
 import { openAirPlacement } from './open-air.ts'
 import type { Player, Point, Vec3 } from './types.ts'
+import { bonfire, nearProp } from './yard-obstacles.ts'
 
 // The origin is at the back of the pavilion. Local +X runs along the counter, local -Z opens toward world +X.
 export const kiosk = { x: -43, z: 31, deck: .12, half: 12.5, depth: 14.5, eaves: 4.65, peak: 8.25 }
@@ -56,21 +58,24 @@ for (const offset of stoolOffsets) {
 
 export type Upholstery = 'rococo' | 'chesterfield' | 'velvet' | 'modular'
 type Furniture = { x: number; z: number; c: number; s: number; w: number; d: number; top: number; corners: Point[] }
-export type Lounge = { x: number; z: number; y: number; style: Upholstery; color: Vec3; turns: number[]; furniture: Furniture[] }
+export type Lounge = { x: number; z: number; y: number; style: Upholstery; color: Vec3; turns: number[]; sofaRadius: number; furniture: Furniture[] }
 export const lounges: Lounge[] = []
-export const sofaRadius = 2.43
+export const rugHalf = 3.12
 function lounge(x: number, z: number, style: Upholstery, color: Vec3, y = 0, target: { x: number; z: number } = openAirPlacement) {
   const facing = Math.atan2(target.x - x, target.z - z)
   const turns = [facing, facing + Math.PI / 2, facing - Math.PI / 2]
-  const furniture: Furniture[] = []
-  lounges.push({ x, z, y, style, color, turns, furniture })
+  lounges.push({ x, z, y, style, color, turns, sofaRadius: 2.43, furniture: [] })
+}
+
+function furnish(group: Lounge) {
+  const { x, z, y, style, turns, sofaRadius, furniture } = group
   function piece(x: number, z: number, turn: number, width: number, depth: number, height: number) {
     const c = Math.cos(turn), s = Math.sin(turn), w = width / 2, d = depth / 2
     const corners = [[-w, -d], [w, -d], [w, d], [-w, d]].map(([u, v]): Point =>
       [x + c * u + s * v, z - s * u + c * v])
     furniture.push({ x, z, c, s, w, d, top: y + height, corners })
   }
-  piece(x, z, facing, 1.34, .83, .42)
+  if (group !== fireLounge) piece(x, z, turns[0], 1.34, .83, .42)
   for (const turn of turns) {
     const s = Math.sin(turn), c = Math.cos(turn)
     const cx = x - s * sofaRadius, cz = z - c * sofaRadius
@@ -95,10 +100,19 @@ lounge(-14, 9, 'chesterfield', cognac)
 lounge(20, 13, 'modular', petrol)
 lounge(19, 42, 'rococo', [.36, .13, .54])
 
+// A gap on each axis gives a straight approach from the tree and the statue.
+export const fireLounge: Lounge = {
+  x: bonfire.x, z: bonfire.z, y: 0, style: 'velvet', color: [.054, .193, .216],
+  turns: [1, 3, 5, 7].map(n => n * Math.PI / 4), sofaRadius: 3.5, furniture: []
+}
+export const seatingGroups = [...lounges, fireLounge]
+for (const group of seatingGroups) furnish(group)
+
 export function loungeFloorAt(x: number, z: number, radius: number) {
-  let top = 0
-  for (const group of lounges) {
-    if (Math.abs(x - group.x) > 4 + radius || Math.abs(z - group.z) > 4 + radius) continue
+  let top = (x - bonfire.x) ** 2 + (z - bonfire.z) ** 2 < (bonfire.paving + radius) ** 2 ? bonfire.step : 0
+  for (const group of seatingGroups) {
+    const reach = group.sofaRadius + 1.5 + radius
+    if (Math.abs(x - group.x) > reach || Math.abs(z - group.z) > reach) continue
     for (const b of group.furniture) {
       const dx = x - b.x, dz = z - b.z
       if (Math.abs(dx * b.c - dz * b.s) < b.w + radius && Math.abs(dx * b.s + dz * b.c) < b.d + radius) {
@@ -110,6 +124,12 @@ export function loungeFloorAt(x: number, z: number, radius: number) {
 }
 
 export function availableSeat(p: Vec3, peers: ReadonlyMap<number, Player>) {
+  if (nearProp(buddha, p[0], p[2], .46)) {
+    for (const peer of peers.values()) {
+      if (peer.seated && onBuddhaLap(peer.position[0], peer.position[2])) return
+    }
+    return buddha.seat
+  }
   let nearest: YardSeat | undefined, distance = 1.28 ** 2
   for (const seat of yardSeats) {
     const [x, y, z] = seat.position
@@ -132,6 +152,11 @@ export function availableSeat(p: Vec3, peers: ReadonlyMap<number, Player>) {
 }
 
 export function standBesideSeat(p: Vec3, turn: number) {
+  if (onBuddhaLap(p[0], p[2])) {
+    p[0] = buddha.beside.x
+    p[2] = buddha.beside.z
+    return
+  }
   const seat = yardSeats.find(s => s.position[0] === p[0] && s.position[2] === p[2])
   const distance = seat?.stool ? -.87 : .83
   p[0] += Math.sin(turn) * distance
