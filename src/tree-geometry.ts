@@ -1,5 +1,6 @@
 import { add, cross, normalize, scale, smoothstep, subtract } from './math.ts'
 import { uplights } from './tree-site.ts'
+import { addTreeSwing } from './tree-swing-mesh.ts'
 import type { Vec3 } from './types.ts'
 
 const tau = Math.PI * 2
@@ -187,5 +188,6 @@ export function growTree() {
     limb([[x, -.01, z], [x, .13, z], [x, .21, z]], [.29, .29, .24], 16, 2)
     limb([[x, .21, z], [x, .235, z], [x, .236, z]], [.21, .19, 0], 16, i + 3)
   }
+  addTreeSwing(vertices, indices)
   return { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) }
 }

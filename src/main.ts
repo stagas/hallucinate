@@ -250,7 +250,10 @@ export async function start() {
     const action = controls.update(dt, dance)
     savePosition(stamp)
     if (prompt.hidden === !!action) prompt.hidden = !action
-    if (action) prompt.textContent = (controls.mobile.visible ? '×' : 'E') + '  ' + action
+    if (action && prompt.textContent !== action) {
+      prompt.textContent = action
+      prompt.toggleAttribute('data-riding', player.seatPose === 'swing')
+    }
     network.update(stamp, dt)
     const opening = controls.hinges.opening(hall)
     const openAir = video.update(player.position)
@@ -282,7 +285,8 @@ export async function start() {
         reduced.checked,
         entranceInView ? controls.hinges.turns() : undefined,
         outside,
-        throughDoor
+        throughDoor,
+        network.swing.angle
       )
       bubbles.update(matrix, stamp, w, h, network.self, player, '', true, network.peers, network.names, ({ position: [x, y, z] }) => {
         if (!outside && z < -3 && eye[2] < -3 && indoors(x, z)) return true

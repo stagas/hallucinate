@@ -176,7 +176,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       reduced: boolean,
       turns: number[] | undefined,
       outside: boolean,
-      throughDoor: boolean
+      throughDoor: boolean,
+      swingAngle: number
     ) {
       const { viewProjection: matrix, frustum } = camera
       const showRoom = !outside || throughDoor
@@ -201,7 +202,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       const lights = reduced ? undefined : fixtures(hall, songTime)
       if (outside || throughDoor) {
         exterior(camera, eye, time, outside, songTime, lights)
-        drawTree(camera)
+        drawTree(camera, swingAngle)
       }
       if (showStage) {
         stage.use(matrix, stageTime, eye)

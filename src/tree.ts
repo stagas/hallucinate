@@ -3,6 +3,7 @@ import fragment from './glsl/tree.frag'
 import vertex from './glsl/tree.vert'
 import { type growTree, treeRandom } from './tree-geometry.ts'
 import { tree, uplights } from './tree-site.ts'
+import { swing } from './tree-swing.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
 
 // Paint a compound spray once. The texture follows the bend of each twig
@@ -75,6 +76,9 @@ export function createTree(gl: WebGL2RenderingContext, signal: AbortSignal) {
   gl.useProgram(program)
   const matrix = programUniformLocation(gl, program, 'viewProjection')
   treeUniforms(gl, program)
+  const rotation = programUniformLocation(gl, program, 'swingRotation')
+  gl.uniform3f(programUniformLocation(gl, program, 'swingPivot'), swing.x, swing.pivot, swing.z)
+  gl.uniform2f(programUniformLocation(gl, program, 'swingForward'), Math.sin(swing.turn), Math.cos(swing.turn))
   gl.uniform1i(programUniformLocation(gl, program, 'foliage'), 1)
   const blades = gl.createTexture()
   gl.bindTexture(gl.TEXTURE_2D, blades)
@@ -95,9 +99,10 @@ export function createTree(gl: WebGL2RenderingContext, signal: AbortSignal) {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
     gl.bindVertexArray(null)
     const count = indices.length
-    return (camera: CameraMatrix) => {
+    return (camera: CameraMatrix, angle: number) => {
       if (!boundsInFrustum(camera.frustum, tree.x - 22, 0, tree.z - 22, tree.x + 22, 31, tree.z + 22)) return
       gl.useProgram(program)
+      gl.uniform2f(rotation, Math.cos(angle), Math.sin(angle))
       gl.uniformMatrix4fv(matrix, false, camera.viewProjection)
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, blades)

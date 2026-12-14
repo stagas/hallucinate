@@ -29,7 +29,7 @@ For a production build run `bun run build` then `bun start`. Bun serves the enti
 | Walk to a point | Click the floor | Tap the floor |
 | Orbit and zoom | Drag and scroll | Drag and pinch |
 | Jump | Space or B | Triangle |
-| Next dance, sit or stand by a stool | E | Cross |
+| Next dance, sit or stand at a stool or the tree swing | E | Cross |
 | Previous, toggle or next dance | Bottom controls | Bottom controls |
 | Avatar and nickname | P or portrait | Portrait |
 | Order at a bar | Click a shelf emoji | Tap a shelf emoji |

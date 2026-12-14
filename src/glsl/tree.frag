@@ -16,6 +16,13 @@ void main() {
     vec4 leaf = texture(foliage,uv);
     if(leaf.a < .34) discard;
     c *= leaf.r / leaf.a;
+  } else if(kind == 8) {
+    float twist = cos(18.84956*(uv.x+uv.y*8.));
+    c *= .86+.17*twist;
+  } else if(kind == 9) {
+    vec2 p = uv * vec2(.65,7.);
+    p.y += .18*texture(bark,p*.22).r;
+    c *= .68+.47*texture(bark,p).r;
   } else if (kind == 0) {
     vec2 p = uv * vec2(1.23,.175);
     float warp = texture(bark,p*vec2(.17,.61)).r;

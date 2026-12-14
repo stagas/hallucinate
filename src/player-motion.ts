@@ -78,6 +78,9 @@ export function createPlayerMotion(
 
   return {
     hinges,
+    fall() {
+      if (!flight) flight = { kind: 'fall', speed: 0 }
+    },
     jump() {
       if (!flight) flight = { kind: 'jump', takeoff: position[1], elapsed: 0 }
     },

@@ -29,6 +29,7 @@ import {
   S_SPAWN,
   sceneToProtocol
 } from '../src/protocol.ts'
+import { swing } from '../src/tree-swing.ts'
 import { floorAt, inside, orbitDistance, screen, seats, stageFront, stageTop, worldLimit } from '../src/venue.ts'
 
 const storage = mkdtempSync(join(tmpdir(), 'party-test-'))
@@ -324,3 +325,41 @@ for (const first of [0, indoorDancerCount]) {
     }
   })
 }
+
+test('one guest owns the tree swing until they get off or disconnect', async () => {
+  const a = await joinRoom('Alpha')
+  const b = await joinRoom('Beta')
+  const ride = encodeClientMotion({
+    ...motion,
+    idleClipIndex: 0,
+    seatedPose: 'swing',
+    x: sceneToProtocol(swing.x),
+    y: sceneToProtocol(swing.z),
+    height: sceneToProtocol(swing.pivot - swing.length)
+  })
+  try {
+    a.socket.send(ride)
+    expect(decodeServerMotion(await b.take(S_MOTION)).seatedPose).toBe('swing')
+    b.socket.send(ride)
+    expect(decodeServerMotion(await a.take(S_MOTION)).seatedPose).toBeUndefined()
+    const c = await joinRoom('Gamma')
+    try {
+      expect(c.state.players.filter(p => p.seatedPose === 'swing').map(p => p.id)).toEqual([a.state.selfId])
+      a.socket.send(encodeClientMotion(motion))
+      expect(decodeServerMotion(await b.take(S_MOTION)).seatedPose).toBeUndefined()
+      b.socket.send(ride)
+      expect(decodeServerMotion(await a.take(S_MOTION)).seatedPose).toBe('swing')
+      b.socket.close()
+      expect(decodeLeave(await a.take(S_LEAVE))).toBe(b.state.selfId)
+      await c.take(S_MOTION)
+      await c.take(S_MOTION)
+      a.socket.send(ride)
+      expect(decodeServerMotion(await c.take(S_MOTION)).seatedPose).toBe('swing')
+    } finally {
+      c.socket.close()
+    }
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})

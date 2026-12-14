@@ -33,6 +33,7 @@ import {
   sceneToProtocol,
   type ServerMotionPacket
 } from './protocol.ts'
+import { createTreeSwing } from './tree-swing.ts'
 import type { Player, Vec3 } from './types.ts'
 
 type Events = {
@@ -47,6 +48,7 @@ const motionInterval = 1000 / 15
 
 export function connect(local: Player, nickname: string, crowd: Player[], restored: boolean, events: Events, signal: AbortSignal) {
   const peers = new Map<number, Peer>(), names = new Map<number, string>()
+  const swing = createTreeSwing()
   const encode = createClientMotionEncoder()
   let socket: WebSocket, self = 0, delay = 500, next = 0
   let firstJoin = true
@@ -77,7 +79,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       jumpTime: local.mode === 'jump' ? local.modeTime : undefined,
       idleClipIndex: local.idleClipIndex,
       jetpackFlight: 'ground',
-      seatedPose: local.seated ? 'chair' : undefined,
+      seatedPose: local.seated ? local.seatPose : undefined,
       style: !previous || sentStyle !== local.style ? local.style : undefined
     }
     if (
@@ -110,8 +112,12 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
     peer.heading = heading
     peer.moving = packet.moving
     peer.jump = packet.jumpTime
-    peer.seated = packet.seatedPose === 'chair'
-    peer.seatPose = peer.seated ? 'chair' : undefined
+    if (packet.seatedPose === 'swing') swing.receive(peer, x, y, z)
+    else {
+      swing.release(peer)
+      peer.seated = packet.seatedPose === 'chair'
+      peer.seatPose = peer.seated ? 'chair' : undefined
+    }
     peer.idleClipIndex = packet.idleClipIndex
   }
 
@@ -185,6 +191,8 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
         }
         case S_LEAVE: {
           const id = decodeLeave(view)
+          const peer = peers.get(id)
+          if (peer) swing.release(peer)
           peers.delete(id)
           names.delete(id)
           events.leave(id)
@@ -200,6 +208,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       if (signal.aborted) return
       pushes.clear()
       self = 0
+      if (swing.rider) swing.release(swing.rider)
       peers.clear()
       names.clear()
       events.status(0)
@@ -218,6 +227,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
   return {
     peers,
     names,
+    swing,
     pushDoor(index: number, angle: number) {
       if (self) pushes.set(index, angle)
     },
@@ -241,6 +251,11 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       send(stamp)
       const blend = 1 - Math.exp(-19 * dt)
       for (const actor of peers.values()) {
+        if (actor === swing.rider) {
+          actor.mode = 'stand'
+          actor.motionBlend = 0
+          continue
+        }
         const { position: p, goal, moving } = actor
         const dx = (goal[0] - p[0]) * blend, dz = (goal[2] - p[2]) * blend
         p[0] += dx

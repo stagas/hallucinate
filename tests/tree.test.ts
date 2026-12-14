@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test'
+import { createPlayer } from '../src/actors.ts'
 import { characterSoleHeight } from '../src/character-data.ts'
+import { streetLooks } from '../src/character-style.ts'
 import { sweepBuilding } from '../src/entrance-camera.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import { growTree } from '../src/tree-geometry.ts'
 import { tree } from '../src/tree-site.ts'
+import { besideSwing, createTreeSwing, onSwingArc, swing, swingPosition } from '../src/tree-swing.ts'
 import type { Vec3 } from '../src/types.ts'
 import { walkable } from '../src/venue.ts'
 
@@ -41,4 +44,54 @@ test('tree mesh has valid triangles and a tapered crown inside its culling bound
   expect(height).toBeGreaterThan(20)
   expect(height).toBeLessThan(31)
   expect(width).toBeLessThan(22)
+})
+
+test('the tree swing carries a single rider on taut ropes and coasts to rest when vacated', () => {
+  const ride = createTreeSwing()
+  const actor = createPlayer(streetLooks[0].style, [besideSwing.x, characterSoleHeight, besideSwing.z], 42)
+  expect(ride.near(actor.position)).toBeTrue()
+  ride.sit(actor)
+  ride.sit(createPlayer(streetLooks[1].style, [swing.x, 0, swing.z], 43))
+  expect(ride.rider).toBe(actor)
+  expect(actor.seatPose).toBe('swing')
+  let min = 0, max = 0, stretch = 0
+  for (let i = 0; i < 450; i++) {
+    ride.update(1 / 45)
+    const [x, y, z] = actor.position
+    stretch = Math.max(stretch, Math.abs(Math.hypot(x - swing.x, y - swing.pivot, z - swing.z) - swing.length))
+    min = Math.min(min, ride.angle)
+    max = Math.max(max, ride.angle)
+  }
+  expect(stretch).toBeLessThan(1e-6)
+  expect(min).toBeLessThan(-.44)
+  expect(max).toBeGreaterThan(.44)
+  const angle = ride.angle
+  ride.release(actor)
+  expect(actor.seated).toBeFalse()
+  expect(actor.position[1]).toBe(characterSoleHeight)
+  expect(walkable(actor.position[0], actor.position[2])).toBeTrue()
+  expect(ride.angle).toBe(angle)
+  ride.update(.05)
+  expect(ride.angle).not.toBe(angle)
+  for (let i = 0; i < 240; i++) ride.update(.05)
+  expect(ride.angle).toBe(0)
+})
+
+test('remote swing positions interpolate along the arc and resolve a simultaneous mount', () => {
+  const ride = createTreeSwing()
+  const local = createPlayer(streetLooks[0].style, [swing.x, 0, swing.z], 1)
+  const remote = createPlayer(streetLooks[1].style, [swing.x, 0, swing.z], 2)
+  const point: Vec3 = [0, 0, 0]
+  ride.sit(local)
+  swingPosition(point, -.44)
+  ride.receive(remote, ...point)
+  expect(ride.rider).toBe(remote)
+  expect(local.seated).toBeFalse()
+  swingPosition(point, .44)
+  ride.receive(remote, ...point)
+  ride.update(.04)
+  expect(ride.angle).toBeGreaterThan(-.44)
+  expect(ride.angle).toBeLessThan(.44)
+  expect(onSwingArc(...remote.position)).toBeTrue()
+  expect(onSwingArc(swing.x, 0, swing.z)).toBeFalse()
 })

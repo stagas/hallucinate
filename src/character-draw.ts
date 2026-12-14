@@ -56,6 +56,7 @@ import {
 import { danceCount, danceFps } from './dance-assets.ts'
 import { createDancerBatch, type DancerBatch } from './dancer-batch.ts'
 import { add, cross, dot, lengthSq, lerpVec3, mix, normalize, scale, setVec3, smoothstep, subtract } from './math.ts'
+import { swing, swingAngle } from './tree-swing.ts'
 import type {
   CharacterAnimationMode,
   CharacterRig,
@@ -359,8 +360,16 @@ function addRenderedCharacter(
   const crossedLap = player.seated && seatPose === 'bench' && style.female
   const lapFloor = player.seated && (player.picnic || crossedLap) ? player.position[1] : undefined
   // The skirt shell and the clipped leg segments follow the same animated hem.
+  const swinging = seatPose === 'swing'
   const fittedSkirt = style.bottomMode === 'skirt' && (!item || item === 'bottom')
-    ? skirtFit(pose, style.bottomCut === 'pleated' ? 0.60 : 0.92, armBasis?.side ?? turn.side, lapFloor, crossedLap ? turn.side : undefined)
+    ? skirtFit(
+      pose,
+      style.bottomCut === 'pleated' ? 0.60 : 0.92,
+      armBasis?.side ?? turn.side,
+      lapFloor,
+      crossedLap || swinging ? turn.side : undefined,
+      swinging
+    )
     : undefined
   const garmentHair = !item && !style.hoodUp && !style.hatIndex ? player.style.hairIndex : 0
   for (let index = 0; index < partCount; index++) {
@@ -693,7 +702,37 @@ function sampleSeatedPose(clip: Int16Array, time: number, target: Vec3[], player
     shoulder[1] += upperSleeve.lift ?? 0
     elbow[0] += shift * 0.5
   }
+  if (player.seatPose === 'swing') poseSwing(pose, swingAngle(...player.position), avatarAge(player.style).size)
   return pose
+}
+
+function poseSwing(pose: Vec3[], angle: number, size: number) {
+  // Pose in the seat's frame so both grips stay on the ropes through the arc.
+  for (const point of pose) point[2] -= .085
+  for (const [side, [arm, forearm, hand]] of arms.entries()) {
+    const sign = side ? -1 : 1
+    const grip = sign * swing.halfWidth / size
+    const shoulder = pose[arm]
+    setPoint(pose[forearm], (shoulder[0] + grip) * .5 + sign * .055, shoulder[1] - .175, -.135)
+    setPoint(pose[hand], grip, .69, 0)
+  }
+  // Extend the shins on the forward stroke and tuck them on the return.
+  const kick = .22 + 1.48 * angle
+  const c = Math.cos(kick), s = Math.sin(kick)
+  for (const [, knee, foot, toe, end] of legChains) {
+    const joint = pose[knee]
+    for (const i of [foot, toe, end]) {
+      const p = pose[i], y = p[1] - joint[1], z = p[2] - joint[2]
+      p[1] = joint[1] + c * y + s * z
+      p[2] = joint[2] - s * y + c * z
+    }
+  }
+  const cos = Math.cos(angle), sin = Math.sin(angle)
+  for (const p of pose) {
+    const y = p[1], z = p[2]
+    p[1] = cos * y + sin * z
+    p[2] = -sin * y + cos * z
+  }
 }
 
 function fittedSeatedArms(player: CharacterInput, rig: CharacterRig) {
@@ -1669,7 +1708,7 @@ function limbBoxes(plan: typeof characterPartPlans[number], style: ResolvedPlaye
   return boxes
 }
 
-function skirtFit(pose: Vec3[], length: number, waistAcross: Vec3, lapFloor?: number, benchAcross?: Vec3) {
+function skirtFit(pose: Vec3[], length: number, waistAcross: Vec3, lapFloor?: number, benchAcross?: Vec3, swinging = false) {
   const hips = pose[hipsIndex]
   const leftHem = add(scale(pose[leftUpLegIndex], 1 - length), scale(pose[leftLegIndex], length))
   const rightHem = add(scale(pose[rightUpLegIndex], 1 - length), scale(pose[rightLegIndex], length))
@@ -1677,12 +1716,14 @@ function skirtFit(pose: Vec3[], length: number, waistAcross: Vec3, lapFloor?: nu
   const waistAxis = normalize(subtract(pose[neckIndex], hips))
   const waistband = add(hips, scale(waistAxis, skirtWaistRise))
   // Crossed knees can tilt the line between the thighs. Keep the opening level with the bench.
-  const lap = lapFloor === undefined ? undefined : {
+  const lap = lapFloor === undefined && !swinging ? undefined : {
     across: benchAcross ?? normalize(subtract(leftHem, rightHem)),
-    floor: lapFloor,
+    floor: lapFloor ?? -Infinity,
     supportedHalfWidth: benchAcross ? Math.abs(dot(subtract(leftHem, hem), benchAcross)) + 0.055 : undefined
   }
-  const axis = lap ? normalize(cross([0, 1, 0], lap.across)) : normalize(subtract(waistband, hem))
+  // A swinging lap tilts with the plank. Fit the hem to the thighs rather
+  // than the moving calves, and leave the world-space floor clamp disabled.
+  const axis = lap ? normalize(cross(swinging ? waistAxis : [0, 1, 0], lap.across)) : normalize(subtract(waistband, hem))
   return { leftHem, rightHem, hem, waistAxis, waistAcross, waistband, axis, lap }
 }
 

@@ -4,6 +4,7 @@ import { berghainPlaybackResponse } from './server/berghain-playback.ts'
 import { chatHistory, saveChatMessage } from './server/chat-history.ts'
 import { partyDancers } from './src/actors.ts'
 import { hall } from './src/berghain.ts'
+import { characterSoleHeight } from './src/character-data.ts'
 import { normalizePlayerStyle, validatePlayerStyle } from './src/character-style.ts'
 import { C_CHAT, C_NICKNAME, decodeClientChat, encodeChatMessage, encodeNickname } from './src/chat-protocol.ts'
 import { berghainPlaybackRoute } from './src/club-playback.ts'
@@ -23,6 +24,7 @@ import {
   sceneToProtocol,
   type SpawnPacket
 } from './src/protocol.ts'
+import { besideSwing, onSwingArc } from './src/tree-swing.ts'
 import { worldLimit } from './src/venue.ts'
 
 type Session = {
@@ -41,6 +43,7 @@ const members = new Map<number, Session>()
 const sessions = new Set<number>()
 const dist = resolve(import.meta.dir, 'dist')
 let nextId = 0
+let swingRider: number | undefined
 
 function join(ws: ServerWebSocket<Session>, state: SpawnPacket) {
   const { id, name } = ws.data
@@ -118,7 +121,7 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
   if (
     Math.max(Math.abs(packet.x), Math.abs(packet.y)) > sceneToProtocol(worldLimit)
     || packet.height < 0 || packet.height > sceneToProtocol(hall.height) || packet.idleClipIndex > danceCount
-    || packet.jetpackFlight !== 'ground' || packet.seatedPose && packet.seatedPose !== 'chair'
+    || packet.jetpackFlight !== 'ground' || packet.seatedPose && packet.seatedPose !== 'chair' && packet.seatedPose !== 'swing'
   ) throw new Error('Invalid pose')
   if (packet.style) {
     validatePlayerStyle(packet.style)
@@ -126,6 +129,22 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
   }
   const style = packet.style ?? state?.style
   if (!style) throw new Error('Missing style')
+  if (packet.seatedPose === 'swing') {
+    if (
+      packet.moving || packet.jumpTime !== undefined
+      || !onSwingArc(protocolToScene(packet.x), protocolToScene(packet.height), protocolToScene(packet.y))
+    ) {
+      throw new Error('Invalid swing position')
+    }
+    if (swingRider && swingRider !== id) {
+      // The winner's pose is already in this connection's ordered stream.
+      // Keep the other guest on the ground until their client steps aside.
+      packet.seatedPose = undefined
+      packet.x = sceneToProtocol(besideSwing.x)
+      packet.y = sceneToProtocol(besideSwing.z)
+      packet.height = sceneToProtocol(characterSoleHeight)
+    } else swingRider = id
+  } else if (swingRider === id) swingRider = undefined
   data.state = { ...packet, style, id }
   if (!state) join(ws, data.state)
   else ws.publish(room, encodeServerMotion({ ...packet, id }))
@@ -191,6 +210,7 @@ const server = Bun.serve({
       }
     },
     close(ws) {
+      if (swingRider === ws.data.id) swingRider = undefined
       sessions.delete(ws.data.id)
       if (members.delete(ws.data.id)) server.publish(room, encodeLeave(ws.data.id))
     }

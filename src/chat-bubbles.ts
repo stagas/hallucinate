@@ -2,10 +2,11 @@ import { characterHeight } from './character-data.ts'
 import { characterAges } from './character-style.ts'
 import type { ChatMessage } from './chat-protocol.ts'
 import { emojiReactionFromMessage } from './chat-reactions.ts'
+import { swing } from './tree-swing.ts'
 import type { Player } from './types.ts'
 import { type WorldOverlay, type WorldOverlayItem } from './world-overlay.ts'
 
-type Avatar = Pick<Player, 'position' | 'style'>
+type Avatar = Pick<Player, 'position' | 'style' | 'seatPose'>
 type BubbleMessage = ChatMessage & { reaction?: true }
 
 type Projection = { epoch: number; x: number; y: number; z: number; keepInView: boolean; visible: boolean; point: { left: number; top: number } }
@@ -159,8 +160,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
 
   function updateBubble(
     bubble: Bubble,
-    position: Avatar['position'],
-    age: number,
+    avatar: Avatar,
     nickname: string | null,
     stamp: number,
     width: number,
@@ -171,7 +171,12 @@ export function createChatBubbles(overlay: WorldOverlay) {
     expireParticles(bubble, stamp)
     const message = nickname === null ? undefined : bubble.message
     if (!message && nickname === '') return hideBubble(bubble)
-    const x = position[0], y = position[1] + headOffsets[age], z = position[2]
+    const [px, py, pz] = avatar.position
+    const age = avatar.style.ageIndex
+    // A rider's head follows a shorter arc than the plank.
+    const lift = avatar.seatPose === 'swing' ? 1.16 * characterAges[age].size / swing.length : 0
+    const x = px + (swing.x - px) * lift, z = pz + (swing.z - pz) * lift
+    const y = py + (lift ? (swing.pivot - py) * lift : headOffsets[age])
     const projection = bubble.projection
     if (
       projection.epoch !== projectionEpoch || projection.x !== x || projection.y !== y || projection.z !== z || projection.keepInView !== keepInView
@@ -289,7 +294,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
         projectionEpoch++
       }
       used = 0
-      if (self) updateBubble(bubbleFor(selfId), self.position, self.style.ageIndex, selfNickname, stamp, width, height, keepSelfInView)
+      if (self) updateBubble(bubbleFor(selfId), self, selfNickname, stamp, width, height, keepSelfInView)
       else {
         const local = bubbles.get(selfId)
         if (local) hideBubble(local)
@@ -304,7 +309,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
             if (bubble) hideBubble(bubble)
             continue
           }
-          updateBubble(bubble ?? bubbleFor(id), player.position, player.style.ageIndex, nickname, stamp, width, height)
+          updateBubble(bubble ?? bubbleFor(id), player, nickname, stamp, width, height)
         }
       }
     },

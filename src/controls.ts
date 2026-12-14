@@ -11,6 +11,7 @@ import { createMobileControls } from './mobile-controls.ts'
 import { openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
 import { createPlayerMotion } from './player-motion.ts'
 import { createSwingDoorPhysics } from './swing-doors.ts'
+import { type createTreeSwing, swing as anchor } from './tree-swing.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { indoors, seats, walkable } from './venue.ts'
 
@@ -20,6 +21,7 @@ export function createControls(
   crowd: Player[],
   network: {
     peers: ReadonlyMap<number, Player>
+    swing: ReturnType<typeof createTreeSwing>
     pushDoor: (index: number, angle: number) => void
     nudge: (index: number) => void
     chat: (text: string) => boolean
@@ -30,6 +32,7 @@ export function createControls(
   nextDance: () => void,
   signal: AbortSignal
 ) {
+  const { swing } = network
   const keys = new Set<string>()
   const camera = createCameraMatrix(), eye: Vec3 = [0, 0, 0], target: Vec3 = [0, 0, 0]
   const p = player.position
@@ -54,8 +57,17 @@ export function createControls(
   const pointers = new Map<number, Point>()
   let pinch = 0, press: Point | undefined
 
-  function stand() {
+  function stand(jumping = false) {
     if (!player.seated) return
+    if (swing.rider === player) {
+      const rise = p[1] - (anchor.pivot - anchor.length)
+      swing.release(player)
+      if (rise > .06) {
+        p[1] += rise
+        if (!jumping) motion.fall()
+      }
+      return
+    }
     p[2] = -4.42
     p[1] = characterSoleHeight
     player.seated = false
@@ -63,7 +75,14 @@ export function createControls(
   }
   function interact() {
     if (player.seated) stand()
-    else if (seat && motion.airTime === undefined) {
+    else if (motion.airTime === undefined && swing.near(p)) {
+      if (swing.rider) return
+      // Ignore the last approach stride until a new movement input.
+      keys.clear()
+      mobile.reset()
+      goal = undefined
+      swing.sit(player)
+    } else if (seat && motion.airTime === undefined) {
       goal = undefined
       p[0] = seat[0]
       p[1] = seat[1]
@@ -75,7 +94,7 @@ export function createControls(
   }
   function startJumping() {
     if (!enabled()) return
-    stand()
+    stand(true)
     motion.jump()
   }
   const actions = { enabled, interact, startJumping }
@@ -178,12 +197,13 @@ export function createControls(
       player.turn = smoothAngle(player.turn, Math.atan2(dx, dz), 22, dt)
     }
     const forward = goal ? -(dx * sin + dz * cos) / Math.max(1, length) : input[2]
-    yaw = follow(yaw, player.turn, length > 0, forward, manual, dt)
+    yaw = follow(yaw, player.turn, length > 0, forward, manual || swing.rider === player, dt)
     if (!manual) desiredYaw = yaw
     const speed = (walking ? strollerWalkSpeed : characterRunSpeed) / Math.max(1, length)
     const x = p[0], z = p[2]
     nudged = false
     entrance.update(dt, network.peers)
+    swing.update(dt)
     motion.move(dt, dx * speed, dz * speed)
     if (length) {
       const distance = Math.hypot(p[0] - x, p[2] - z)
@@ -200,11 +220,22 @@ export function createControls(
     target[0] = p[0]
     target[1] = p[1] + (player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
     target[2] = p[2]
+    if (swing.rider === player) {
+      // Hold some of the frame on the tree so the rider moves across it.
+      // At close zoom or on portrait screens follow the seat more closely.
+      const hold = Math.min(.78, zoom * .10, zoom * .077 * canvas.width / canvas.height)
+      target[0] = mix(p[0], anchor.x, hold)
+      target[1] = mix(target[1], anchor.pivot - anchor.length + .77, hold)
+      target[2] = mix(p[2], anchor.z, hold)
+    }
     const flat = Math.cos(pitch)
     const vx = Math.sin(yaw) * flat, vy = Math.sin(pitch), vz = Math.cos(yaw) * flat
     entrance.orbit(target, vx, vy, vz, zoom, dt)
     updateCameraMatrix(camera, eye, target, canvas.width, canvas.height, 1, indoors(eye[0], eye[2]) ? 125 : 600)
-    return player.seated ? 'Stand up' : seat ? 'Sit down' : ''
+    const key = mobile.visible ? '×  ' : 'E  '
+    if (swing.rider === player) return key + 'Get off'
+    if (airTime === undefined && swing.near(p)) return swing.rider ? 'Swing occupied' : key + 'Sit on swing'
+    return player.seated ? key + 'Stand up' : seat ? key + 'Sit down' : ''
   }
   return { update, eye, camera, mobile, reset, hinges: motion.hinges }
 }

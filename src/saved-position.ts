@@ -1,4 +1,5 @@
 import { characterSoleHeight } from './character-data.ts'
+import { besideSwing } from './tree-swing.ts'
 import type { Player } from './types.ts'
 import { floorAt, seats, walkable } from './venue.ts'
 
@@ -26,8 +27,11 @@ export function restorePosition(player: Player) {
 export function trackPosition(player: Player, signal: AbortSignal) {
   let last = '', next = 0
   function save() {
-    const [x, , z] = player.position
-    const data = JSON.stringify({ x, z, turn: player.turn, seated: !!player.seated })
+    // Rejoin beside the swing without reclaiming a shared seat.
+    const riding = player.seatPose === 'swing'
+    const x = riding ? besideSwing.x : player.position[0]
+    const z = riding ? besideSwing.z : player.position[2]
+    const data = JSON.stringify({ x, z, turn: player.turn, seated: !!player.seated && !riding })
     if (data === last) return
     try {
       localStorage.setItem(key, data)

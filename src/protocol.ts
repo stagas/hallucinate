@@ -12,13 +12,13 @@ export const S_ONLINE = 10
 
 export const roomCount = 1
 export const positionScale = 100
-export const protocolVersion = 53
+export const protocolVersion = 54
 
 const angleScale = 256 / (Math.PI * 2)
 const motionSize = 14
 const spawnSize = motionSize + styleFields.length + 2
 const flightModes: JetpackFlight[] = ['ground', 'airborne', 'thrust', 'sputter']
-const seatedPoses: readonly SeatedPose[] = ['bench', 'chair', 'sleeping', 'dining', 'cross-legged', 'knees-up', 'side-sit', 'leaning-back']
+const seatedPoses: readonly SeatedPose[] = ['bench', 'chair', 'sleeping', 'dining', 'cross-legged', 'knees-up', 'side-sit', 'leaning-back', 'swing']
 
 export type SeatedPose = SeatPose | PicnicPose
 

@@ -131,7 +131,7 @@ export type ResolvedPlayerStyle = {
   skin: Vec3
 }
 
-export type SeatPose = 'bench' | 'chair' | 'sleeping' | 'dining'
+export type SeatPose = 'bench' | 'chair' | 'sleeping' | 'dining' | 'swing'
 export type SeatedClip = 'benchFemale' | 'benchMale' | 'chair' | 'sleeping'
 
 export type PicnicPose = 'cross-legged' | 'knees-up' | 'side-sit' | 'leaning-back'
