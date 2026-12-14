@@ -143,10 +143,10 @@ export function youtubeApi() {
 
 const venue = { id: 'berghain', name: 'Berghain', route: berghainPlaybackRoute }
 
-export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal) {
+export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal, waitForInput = false) {
   const button = createHudMusicButton()
   button.id = `${venue.id}-music-toggle`
-  let muted = false, openAir = false
+  let muted = false, openAir = false, suspended = false
   let schedule: ClubPlayback | undefined, offset = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let request: AbortController | undefined
@@ -215,7 +215,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     let paused = false
     let boundary: ReturnType<typeof setTimeout> | undefined
     let schedule: StagePlayback | undefined
-    const active = () => outdoor === openAir
+    const active = () => !suspended && outdoor === openAir
     const scheduledTrack = () => trackAt(performance.now() + offset, schedule)
 
     const text = () => {
@@ -250,13 +250,13 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     }
 
     function unmute() {
-      if (!active() || !ready || !player || muted) return
+      if (!active() || !ready || !player || muted || waitForInput) return
       player.unMute()
       player.setVolume(100)
     }
 
-    function sync(retry?: 'gesture' | 'sound' | 'resume') {
-      if (unavailable) return
+    function sync(retry?: 'sound' | 'resume') {
+      if (suspended || unavailable) return
       const scheduled = scheduledTrack()
       if (!ready || !player) {
         if (scheduled && !loading) load()
@@ -298,11 +298,9 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       loaded = key
       playing = false
       if (retry) blocked = false
-      if (!blocked) inputRetry = retry === 'gesture' || retry === 'sound'
+      if (!blocked) inputRetry = retry === 'sound'
       silence()
-      if (retry === 'sound') {
-        unmute()
-      }
+      if (inputRetry) unmute()
       const cue = { videoId: track.id, startSeconds: seconds }
       clearTimeout(stall)
       if (!blocked) {
@@ -422,10 +420,15 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     }
 
     function playOnInput(event: Event) {
-      // An in-flight load already has a scheduled start; a gesture must not interrupt it.
-      if (!active() || !event.isTrusted || muted || !blocked || inputRetry || nativePlay) return
-      if (event.composedPath().includes(button)) return
-      sync('gesture')
+      if (!active() || !event.isTrusted || muted || event.composedPath().includes(button)) return
+      // Both embeds warm up muted. Use the profile gesture directly if playback
+      // is ready, or let the playing event enable sound after a slower load.
+      if (waitForInput) {
+        waitForInput = false
+        if (playing) unmute()
+      }
+      if (!blocked || inputRetry || nativePlay) return
+      sync('sound')
       text()
     }
 
@@ -478,8 +481,9 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
         playing = blocked = inputRetry = false
         if (ready && loaded) player?.pauseVideo()
         showNativePlay(false)
-        hide()
+        if (!suspended) hide()
       },
+      warm: () => sync(),
       resume() {
         sync('resume')
         text()
@@ -529,6 +533,17 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
   return {
     danceTime(stamp: number, outdoor = false) {
       return trackAt(stamp + offset, outdoor ? schedule?.openAir : schedule)?.seconds ?? stamp * .001
+    },
+    setPaused(value: boolean) {
+      suspended = value
+      if (value) {
+        club.pause()
+        yard.pause()
+      } else {
+        current.resume()
+        if (current === club) yard.warm()
+        else club.warm()
+      }
     },
     mountControls(panel: HTMLElement) {
       button.onclick = () => current.toggleMusic()

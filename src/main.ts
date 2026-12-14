@@ -5,7 +5,7 @@ import { doorX, hall } from './berghain.ts'
 import { onBuddhaLap } from './buddha.ts'
 import { boundsInFrustum } from './camera-matrix.ts'
 import { characterSoleHeight } from './character-data.ts'
-import { readAvatarSettings, resolvePlayerStyle, saveAvatarSettings, streetLooks } from './character-style.ts'
+import { readAvatarSettings, resolvePlayerStyle, saveAvatarSettings } from './character-style.ts'
 import { createChatBubbles, nicknameColor } from './chat-bubbles.ts'
 import { chatHistoryMax, type ChatMessage, normalizeChatText, normalizeNickname } from './chat-protocol.ts'
 import { isEmojiOnly } from './chat-reactions.ts'
@@ -15,6 +15,7 @@ import { danceCount } from './dance-assets.ts'
 import { sweepBuilding } from './entrance-camera.ts'
 import { connect } from './multiplayer.ts'
 import { openAirScreen, stageLocal } from './open-air.ts'
+import { chooseProfile } from './profile-setup.ts'
 import { profileAvatarKey } from './profile-storage.ts'
 import { adaptiveEconomy, renderRatio, saveEconomy } from './render-quality.ts'
 import { createRenderer } from './render.ts'
@@ -33,13 +34,42 @@ const lifetime = new AbortController()
 const { signal } = lifetime
 if (import.meta.hot) import.meta.hot.dispose(() => lifetime.abort())
 
+function resizeCanvas(ratio: number) {
+  const width = Math.round(innerWidth * ratio), height = Math.round(innerHeight * ratio)
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width
+    canvas.height = height
+  }
+}
+
 export async function start() {
-  const renderer = await createRenderer(canvas, signal)
+  canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault()
+    loading.textContent = 'Restoring graphics…'
+    loading.hidden = false
+    lifetime.abort()
+  })
+  canvas.addEventListener('webglcontextrestored', () => location.reload())
+  const firstVisit = !localStorage.getItem(profileAvatarKey)
+  // Listen for gestures before showing the form. Returning players wait until
+  // their saved location is known so the wrong stage never starts playing.
+  const setupVideo = firstVisit ? createClubVideo(canvas, signal, true) : undefined
+  const [profile, renderer] = await Promise.all([
+    firstVisit ? chooseProfile(signal) : undefined,
+    createRenderer(canvas, signal)
+  ]).catch(error => {
+    lifetime.abort()
+    setupVideo?.close()
+    throw error
+  })
   const hud = element('hud'), online = element('online'), prompt = element('prompt')
   const settings = element<HTMLDialogElement>('settings')
+  const pause = element<HTMLDialogElement>('pause')
   const reduced = element<HTMLInputElement>('reduced')
   const fps = element('fps'), counter = element<HTMLInputElement>('counter')
   const portrait = element<HTMLCanvasElement>('portrait')
+  const avatar = element<HTMLButtonElement>('avatar')
+  const chatRoot = element('chat')
   const panel = element('chat-window'), log = element('messages'), chatToggle = element('chat-toggle')
   const unread = chatToggle.querySelector('i')
   const message = element<HTMLInputElement>('message')
@@ -47,27 +77,70 @@ export async function start() {
   const bubbles = createChatBubbles(overlay)
   const saved = readAvatarSettings()
   const seed = Math.floor(Math.random() * 9000) + 1000
-  let nickname = localStorage.getItem('party-name') || 'Dancer ' + seed
-  localStorage.setItem('party-name', nickname)
-  const initialStyle = localStorage.getItem(profileAvatarKey) ? saved.style : streetLooks[seed % streetLooks.length].style
-  const player = createPlayer(initialStyle, [0, characterSoleHeight, spawnZ], seed)
+  let nickname = profile?.nickname || localStorage.getItem('party-name') || 'Dancer ' + seed
+  const player = createPlayer(profile?.style ?? saved.style, [0, characterSoleHeight, spawnZ], seed)
   const restored = restorePosition(player)
-  const staff = staffForBars()
-  const crowd = [...partyDancers(), ...staff]
-  const video = createClubVideo(canvas, signal)
+  const video = setupVideo ?? createClubVideo(canvas, signal)
+  signal.addEventListener('abort', () => video.close())
   video.mountControls(element('audio'))
   video.update(player.position)
-  signal.addEventListener('abort', () => {
-    video.close()
-    overlay.close()
+  signal.addEventListener('abort', () => overlay.close())
+
+  let dance = saved.danceIndex, lastDance = dance || 1
+  let creating = firstVisit
+  const designer = createAvatarDesigner({
+    signal,
+    trigger: avatar,
+    scene: canvas,
+    getStyle: () => player.style,
+    getHair: () => renderer.meshes,
+    getNickname: () => nickname,
+    onOpen() {
+      if (creating) return
+      controls.reset()
+      showChat(false)
+    },
+    onNicknameChange(name) {
+      if (creating) nickname = name
+      else if (name !== nickname) saveName(name)
+    },
+    onChange(style) {
+      player.style = style
+      player.resolvedStyle = resolvePlayerStyle(style)
+      if (!creating) saveAvatarSettings(style, dance)
+    },
+    onClose() {
+      if (creating) return
+      renderer.portrait(portrait, player)
+      canvas.focus()
+    }
   })
+  signal.addEventListener('abort', () => designer.close())
+
+  // Keep the first outfit local until the player chooses Enter Party.
+  if (profile) {
+    designer.open(true)
+    loading.hidden = true
+    const economy = adaptiveEconomy()
+    while (designer.active && !signal.aborted) {
+      resizeCanvas(renderRatio(economy))
+      renderer.design(designer, performance.now() * .001)
+      await new Promise(requestAnimationFrame)
+    }
+    if (signal.aborted) return
+    localStorage.setItem('party-confirmed-name', nickname)
+    creating = false
+  }
+  localStorage.setItem('party-name', nickname)
+  const staff = staffForBars()
+  const crowd = [...partyDancers(), ...staff]
 
   // Safari's on-screen keyboard moves the visual viewport without resizing the layout.
   const viewport = window.visualViewport
   if (viewport) {
     function keyboardInset() {
       const covered = innerHeight - viewport!.height - viewport!.offsetTop
-      panel.style.setProperty('--keyboard', Math.max(0, covered) + 'px')
+      chatRoot.style.setProperty('--keyboard', Math.max(0, covered) + 'px')
     }
     viewport.addEventListener('resize', keyboardInset, { signal })
     viewport.addEventListener('scroll', keyboardInset, { signal })
@@ -98,21 +171,53 @@ export async function start() {
     saveName(name)
     showChat(true)
   }
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  let chatReveal: Animation | undefined
+  function collapseChat() {
+    panel.hidden = join.hidden = send.hidden = true
+    chatToggle.hidden = chatRoot.inert = false
+    chatReveal = undefined
+  }
   function showChat(open: boolean) {
-    panel.hidden = !open
-    chatToggle.hidden = open
     chatToggle.setAttribute('aria-expanded', String(open))
-    if (open) {
-      join.hidden = named
-      log.hidden = send.hidden = !named
-      if (!named) {
-        chatName.focus({ preventScroll: true })
+    if (!open) {
+      canvas.focus()
+      if (panel.hidden || chatRoot.inert) return
+      if (!chatReveal || reducedMotion.matches) {
+        chatReveal?.cancel()
+        collapseChat()
         return
       }
-      if (unread) unread.hidden = true
-      log.scrollTop = log.scrollHeight
-      message.focus({ preventScroll: true })
-    } else canvas.focus()
+      // Keep the full layout until the reveal has played back to the portrait.
+      chatRoot.inert = true
+      chatReveal.reverse()
+      return
+    }
+
+    const opening = panel.hidden
+    panel.hidden = false
+    chatToggle.hidden = true
+    join.hidden = named
+    log.hidden = send.hidden = !named
+    if (chatRoot.inert) {
+      chatRoot.inert = false
+      chatReveal?.reverse()
+    } else if (opening && !reducedMotion.matches) {
+      chatReveal = chatRoot.animate([
+        { clipPath: 'inset(calc(100% - var(--bar-height)) calc(100% - var(--compact-width)) 0 0 round 13px)' },
+        { clipPath: 'inset(0 round 13px)' }
+      ], { duration: 160, easing: 'ease-out' })
+      chatReveal.onfinish = () => {
+        if (chatRoot.inert) collapseChat()
+      }
+    }
+    if (!named) {
+      chatName.focus({ preventScroll: true })
+      return
+    }
+    if (unread) unread.hidden = true
+    log.scrollTop = log.scrollHeight
+    message.focus({ preventScroll: true })
   }
   chatToggle.onclick = () => showChat(true)
   element('close-chat').onclick = () => showChat(false)
@@ -157,7 +262,7 @@ export async function start() {
       if (scroll) log.scrollTop = log.scrollHeight
       if (!history) {
         bubbles.show(chat)
-        if (unread && panel.hidden && chat.id !== network.self) unread.hidden = false
+        if (unread && (panel.hidden || chatRoot.inert) && chat.id !== network.self) unread.hidden = false
       }
     }
   }, signal)
@@ -179,7 +284,6 @@ export async function start() {
   }
   message.oninput = () => message.setCustomValidity('')
   const danceButton = element('dance')
-  let dance = saved.danceIndex, lastDance = dance || 1
   function select(index: number) {
     dance = index
     if (dance) {
@@ -211,37 +315,12 @@ export async function start() {
     },
     element('player-controls'),
     element('destination-controls'),
-    () => !settings.open && !designer.active && document.activeElement !== message && document.activeElement !== chatName,
+    () => !pause.open && !settings.open && !designer.active && document.activeElement !== message && document.activeElement !== chatName,
     next,
     signal,
     restored?.view
   )
   const savePosition = trackPosition(player, signal, controls.readView)
-  const designer = createAvatarDesigner({
-    signal,
-    trigger: element<HTMLButtonElement>('avatar'),
-    scene: canvas,
-    getStyle: () => player.style,
-    getHair: () => renderer.meshes,
-    getNickname: () => nickname,
-    onOpen() {
-      controls.reset()
-      showChat(false)
-    },
-    onNicknameChange(name) {
-      if (name !== nickname) saveName(name)
-    },
-    onChange(style) {
-      player.style = style
-      player.resolvedStyle = resolvePlayerStyle(style)
-      saveAvatarSettings(style, dance)
-    },
-    onClose() {
-      renderer.portrait(portrait, player)
-      canvas.focus()
-    }
-  })
-  signal.addEventListener('abort', () => designer.close())
   renderer.portrait(portrait, player)
   const savedMotion = localStorage.getItem('party-reduced')
   reduced.checked = savedMotion === null ? matchMedia('(prefers-reduced-motion: reduce)').matches : savedMotion === 'true'
@@ -256,11 +335,35 @@ export async function start() {
   const full = element('fullscreen')
   full.hidden = !document.fullscreenEnabled
   full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
+  let animation = 0
+  function resume() {
+    if (!pause.open) return
+    pause.close()
+    video.setPaused(false)
+    last = performance.now()
+    sampled = frames = smoothFrames = 0
+    animation = requestAnimationFrame(frame)
+    canvas.focus()
+  }
+  pause.querySelector('button')!.onclick = resume
+  pause.oncancel = event => {
+    event.preventDefault()
+    resume()
+  }
   window.addEventListener('keydown', event => {
     if (settings.open || designer.active || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
-    if (event.key === 'Escape') showChat(false)
+    if (event.key === 'Escape' && !pause.open) showChat(false)
     if (event.target === message || event.target === chatName) return
-    if (event.code === 'KeyP') designer.open()
+    if (event.code === 'KeyP') {
+      event.preventDefault()
+      if (pause.open) return resume()
+      controls.reset()
+      cancelAnimationFrame(animation)
+      video.setPaused(true)
+      pause.showModal()
+      return
+    }
+    if (pause.open) return
     if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault()
       showChat(true)
@@ -304,11 +407,8 @@ export async function start() {
     frames++
     const w = innerWidth, h = innerHeight
     const ratio = renderRatio(economy.checked, designer.active ? 1 : scale)
-    const width = Math.round(w * ratio), height = Math.round(h * ratio)
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width
-      canvas.height = height
-    }
+    resizeCanvas(ratio)
+    const { width, height } = canvas
     updateStaff(staff, Date.now() / 1000)
     const action = controls.update(dt, dance)
     if (!fps.hidden && stamp >= nextHudUpdate) {
@@ -367,15 +467,8 @@ export async function start() {
       })
       overlay.paint(w, h, economy.checked ? Math.min(devicePixelRatio, 2) : devicePixelRatio)
     }
-    requestAnimationFrame(frame)
+    animation = requestAnimationFrame(frame)
   }
-  canvas.addEventListener('webglcontextlost', event => {
-    event.preventDefault()
-    loading.textContent = 'Restoring graphics…'
-    loading.hidden = false
-    lifetime.abort()
-  })
-  canvas.addEventListener('webglcontextrestored', () => location.reload())
   frame(performance.now())
   loading.hidden = true
   hud.hidden = false

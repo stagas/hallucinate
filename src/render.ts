@@ -165,7 +165,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     meshes,
     dances,
     portrait(canvas: HTMLCanvasElement, player: Player) {
-      const tile = { canvas, style: player.style, field: 'hairIndex' as const }
+      const tile = { canvas, style: player.style, field: 'portrait' as const }
       const { matrix, scene } = avatarThumbnailScene(tile, 96)
       gl.enable(gl.DEPTH_TEST)
       studio.thumbnail(canvas, () => people(matrix, scene.camera.position, scene.character, [], 0, 0, false, true), 96)

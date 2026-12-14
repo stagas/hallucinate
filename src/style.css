@@ -29,7 +29,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 #scene:active { cursor: grabbing }
 #overlay { z-index: 2; pointer-events: none }
 #hud { touch-action: auto; z-index: 3; pointer-events: none; background: linear-gradient(#000000a6, transparent 17%, transparent 79%, #0000009c) }
-#hud button,#chat-window { pointer-events: auto }
+#hud button,#chat { pointer-events: auto }
 #loading { display: grid; place-content: center; justify-items: center; gap: 20px; background: #000; z-index: 100; color: #bbb7ca }
 #loading canvas { position: absolute; inset: 0; width: 100%; height: 100% }
 #hud > header, #bar { position: absolute; left: max(var(--margin),env(safe-area-inset-left)); right: max(var(--margin),env(safe-area-inset-right)); display: flex; align-items: center; gap: 9px }
@@ -45,29 +45,53 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 #hud > header svg, #bar svg { fill: none; width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round }
 .tool, .surface, #settings { background: #0c0b15e6; border: var(--edge); border-radius: 13px; box-shadow: 0 4px 16px #0003 }
 .tool { width: 43px; height: 43px; display: grid; place-items: center; font-size: 24px; border-radius: 50% }
-#bar { bottom: var(--foot); justify-content: space-between; font-weight: 650; font-size: 14px; letter-spacing: -.015em }
-#bar .surface:not(#chat-window) { display: flex; height: 52px; gap: 11px; align-items: center }
-#bar kbd { font: 500 11px/19px system-ui; color: #cbc9d8; padding: 0 6px; background: #fff1; border: 1px solid #ffffff20; border-radius: 5px; margin-left: 8px }
-#avatar { padding: 0 12px 0 8px }
-#bar #avatar kbd { margin-left: 0 }
-#portrait { width: 36px; height: 36px; background: #50405e; border-radius: 9px }
-#bar #media-controls { position: absolute; left: 50%; transform: translateX(-50%); gap: 0; padding: 4px; background: #0d0a15ec }
+#pause::backdrop { background: #05040e99 }
+#bar { --bar-height: 52px; bottom: var(--foot); height: var(--bar-height); font-weight: 650; font-size: 14px; letter-spacing: -.015em }
+#media-controls { display: flex; align-items: center; height: var(--bar-height); position: absolute; bottom: 0; right: 0; padding: 4px; background: #0d0a15ec }
 #media-controls button { display: flex; align-items: center; height: 100%; gap: 7px; justify-content: center; border-radius: 9px; width: 37px }
 #media-controls #dance { width: 56px; color: #101109; background: var(--acid); font-weight: 750 }
 #media-controls #dance[aria-pressed=false] { background: #353240; color: white }
 #prompt { position: absolute; bottom: 21%; left: 50%; transform: translateX(-50%); background: #0a0913d9; padding: 9px 16px; border-radius: 10px; font-size: 14px; font-weight: bold }
-#chat-toggle { position: relative; padding: 0 13px }
-#chat-toggle i { position: absolute; top: -3px; right: -3px; margin: 0; width: 10px; height: 10px }
-#chat-window { z-index: 4; width: min(358px,100dvw - 32px); padding: 14px; position: absolute; bottom: 0; background: #0b0a15f2; touch-action: auto }
-.chat-header { display: flex; justify-content: space-between; align-items: center; color: var(--acid); padding-bottom: 10px; border-bottom: var(--edge) }
-#close-chat { font-size: 24px; line-height: 1; color: white; padding: 0 5px }
-#messages { height: min(210px,32dvh); overflow: auto; overflow-wrap: anywhere; font-weight: 400; user-select: text; touch-action: pan-y }
-#messages:empty::after { content: "No messages yet. Say hi to everyone."; color: #a3a1b4; display: block; padding: 12px 0 }
-#messages li { margin: 8px 0 }
-#join-chat { margin-top: 14px }
-#join-chat,#send { display: flex; align-items: center; border: var(--edge); border-radius: 9px; overflow: hidden; background: #fff1 }
-#chat-name,#message { padding: 10px; flex: 1; outline: none; min-width: 0; font-weight: 400; font-size: 16px }
-#join-chat button,#send button { padding: 10px; color: var(--acid) }
+
+/* The portrait and composer share a fixed baseline as the history opens above. */
+#chat {
+  --compact-width: 128px;
+  --expanded-width: 358px;
+  --portrait-size: 36px;
+  position: absolute; bottom: 0; left: 0; z-index: 4;
+  width: var(--compact-width); background: #0d0c17f2; touch-action: auto;
+}
+#chat:has(#chat-window:not([hidden])) { bottom: var(--keyboard, 0px); width: min(var(--expanded-width), 100%) }
+#chat-controls { display: flex; align-items: center; height: calc(var(--bar-height) - 2px) }
+#chat button { display: grid; place-items: center; height: 100%; border-radius: 11px }
+#chat button:focus-visible { outline-offset: -3px }
+#avatar { aspect-ratio: 1; flex: none }
+#portrait { width: var(--portrait-size); height: var(--portrait-size); background: #50405e; border-radius: 8px }
+#chat #chat-toggle { position: relative; display: flex; flex: 1; align-items: center; justify-content: center; gap: 10px; padding-right: 4px }
+#bar #chat-toggle > svg { width: 23px; height: 23px }
+#chat-toggle kbd { color: #cbc9d8; background: #fff1; border: 1px solid #ffffff20; border-radius: 5px; padding: 0 5px }
+#bar #chat-toggle kbd svg { width: 16px; height: 19px; stroke-width: 2.4 }
+#chat-toggle i { position: absolute; top: -3px; right: 0; margin: 0; width: 10px; height: 10px; box-shadow: 0 0 0 2px #0d0c17 }
+.chat-header { height: 44px; display: flex; justify-content: space-between; align-items: center; color: var(--acid); padding-left: 14px }
+#close-chat { width: 44px; color: #cbc9d8 }
+#messages {
+  max-height: min(231px, 32dvh, max(0px, 100dvh - var(--keyboard, 0px) - 128px));
+  /* Keep the vertical insets outside the scrolling text. */
+  border-block: 11px solid transparent; box-shadow: 0 -1px #ffffff17; padding-inline: 14px;
+  overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+  font-weight: 400; line-height: 20px; user-select: text; touch-action: pan-y;
+}
+#messages:empty::after { content: "No messages yet. Say hi to everyone."; color: #a3a1b4 }
+#messages li + li { margin-top: 7px }
+#messages b { margin-right: 3px }
+#chat-window:not([hidden]) + #chat-controls { box-shadow: 0 -1px #ffffff20; background: #ffffff08; border-radius: 0 0 12px 12px }
+#chat-controls form { display: flex; flex: 1; height: 100%; min-width: 0 }
+#chat-controls input { flex: 1; min-width: 0; padding: 0 6px; outline: none; font-weight: 400; font-size: 16px }
+#chat-controls input::placeholder { color: #aaa7bb }
+#chat-controls form button { padding: 0 13px; color: var(--acid); min-width: 44px }
+@media (hover:hover) {
+  #chat button:hover { background: #ffffff10 }
+}
 #settings { margin: auto; width: min(370px,94dvw); max-height: 90dvh; padding: 22px; background: #12111b; color: white }
 #settings::backdrop { background: #03030ac9 }
 #settings form { float: right }
@@ -97,12 +121,11 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
   #online { font-size: 11px }
   .tool { width: 38px; height: 38px }
   #hud > header svg, #bar svg { width: 19px; height: 19px }
-  #bar .surface:not(#chat-window) { height: 44px; padding: 4px }
-  #bar #chat-toggle { padding: 0 12px }
-  #bar #media-controls { gap: 0 }
+  #bar { --bar-height: 44px }
+  #chat { --compact-width: 90px; --portrait-size: 32px }
+  #media-controls { left: 50%; right: auto; transform: translateX(-50%) }
   #media-controls #dance { width: 98px }
   #player-controls:has(> #mobile-joystick:not([hidden])),#destination-controls:has(> #mobile-actions:not([hidden])) { bottom: calc(var(--foot) + 52px) }
-  #chat-window { bottom: max(52px, var(--keyboard, 0px)); z-index: 4 }
   #hud:has(#chat-window:not([hidden])) :is(#player-controls,#destination-controls) { visibility: hidden }
 
   #prompt { bottom: 34% }
@@ -115,20 +138,27 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
   #prompt[data-riding] { bottom: 21% }
   #prompt[data-seated] { top: max(14%, 72px); bottom: auto }
 }
-@media (pointer:coarse) and (max-height:510px) {
+@media (pointer:coarse) and (min-width:560px) and (max-height:510px) {
   #player-controls:has(> #mobile-joystick:not([hidden])) { left: 6px }
   #destination-controls:has(> #mobile-actions:not([hidden])) { right: 12px }
   #bar { left: 50%; right: auto; width: 300px; transform: translateX(-50%) }
-  #chat-window { left: 50%; transform: translateX(-50%) }
   #prompt { bottom: 24% }
 }
 #audio button:not([data-silent]) .silent,#audio [data-silent] .sound { display: none }
 #audio [data-silent] { color: var(--acid) }
 
+@media (max-width: 440px) {
+  #chat { --expanded-width: 100% }
+}
+@media (max-width: 760px), (pointer:coarse) and (max-width:980px), (pointer:coarse) and (max-height:510px) {
+  #chat:has(#chat-window:not([hidden])) + #media-controls { visibility: hidden }
+}
+@media (max-width: 440px), (pointer:coarse) and (max-height:510px) {
+  #bar #media-controls { left: auto; right: 0; transform: none }
+}
 @media (max-width: 355px) {
   #media-controls button { width: 30px }
   #media-controls #dance { width: 42px }
-  #bar #chat-toggle { padding: 0 9px }
   .brand { font-size: 1.48rem }
 }
 #audio [data-retry]::after, #audio [data-native]::after {
@@ -146,3 +176,35 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
 
 .avatar-swatch .phosphor-icon { color: white; filter: drop-shadow(0 1px 2px #000b) }
 .avatar-swatch[aria-pressed=false] .phosphor-icon { display: none }
+
+#profile-setup {
+  margin: auto;
+  width: min(420px, 100dvw - 28px);
+  max-height: calc(100dvh - 28px);
+  border: var(--edge);
+  border-radius: 24px;
+  color: #fff;
+  background: #13121cf5;
+  box-shadow: 0 24px 80px #0009;
+}
+#profile-setup::backdrop { background: #05040e99; backdrop-filter: blur(12px) }
+#profile-setup form { display: grid; gap: 21px; padding: clamp(20px, 6vw, 32px); font-weight: 600 }
+#profile-setup .brand { font-size: 1.75rem }
+#profile-heading { margin-top: 12px; font-size: 1.7rem; font-weight: 750; letter-spacing: -.035em; outline: none }
+#profile-setup input[name=nickname], #profile-setup .choices span, #profile-setup button {
+  display: flex; justify-content: center; align-items: center; gap: 8px;
+  width: 100%; min-height: 46px; border-radius: 12px; border: var(--edge); background: #ffffff08;
+}
+#profile-setup input[name=nickname] { margin-top: 8px; padding: 0 13px; font-size: 16px; font-weight: 400 }
+#profile-setup .choices { display: flex; gap: 10px; margin-top: 8px }
+#profile-setup .choices label { flex: 1; position: relative; display: grid; place-items: center; min-height: 44px }
+#profile-setup input[type=radio] { cursor: pointer; position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0 }
+#profile-setup input:focus-visible, #profile-setup input:focus-visible + span { outline: 2px solid white; outline-offset: 3px }
+#profile-setup .choices input:checked + span { color: var(--acid); background: #d3ff4614; border-color: var(--acid) }
+#profile-setup .tones { gap: 3px; margin-top: 4px }
+#profile-setup .tones span { width: 84%; min-height: 0; aspect-ratio: 1; border-radius: 50% }
+#profile-setup .tones input:checked + span { box-shadow: 0 0 0 2px #13121c, 0 0 0 4px var(--acid) }
+#profile-setup .tones svg { visibility: hidden; color: white; filter: drop-shadow(0 1px 2px #000b) }
+#profile-setup .tones input:checked + span svg { visibility: visible }
+#profile-setup button { background: var(--acid); color: #11121a; font-weight: 750; font-size: 16px; min-height: 50px }
+#profile-setup button:hover { background: #e2ff87 }

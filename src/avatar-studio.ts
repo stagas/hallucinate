@@ -75,7 +75,7 @@ export function thumbnailStyle(field: ThumbnailField, value: number, current: Pl
   }
 }
 
-export function avatarThumbnailScene({ field, style }: Omit<AvatarThumbnail, 'field'> & { field: ThumbnailField | 'profile' }, size = tileSize) {
+export function avatarThumbnailScene({ field, style }: Omit<AvatarThumbnail, 'field'> & { field: ThumbnailField | 'profile' | 'portrait' }, size = tileSize) {
   let view = front
   let previewItem: CharacterPreviewItem | undefined
   switch (field) {
@@ -87,6 +87,9 @@ export function avatarThumbnailScene({ field, style }: Omit<AvatarThumbnail, 'fi
       view = { ...full, center: [0, full.center[1] * ageScale, 0], span: full.span * ageScale }
       break
     }
+    case 'portrait':
+      view = { center: [0, 1.54, 0], span: .70 }
+      break
     case 'hairIndex':
       view = head
       break

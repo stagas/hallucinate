@@ -30,19 +30,29 @@
     <div id="player-controls"></div>
     <div id="destination-controls"></div>
     <div id="bar">
-      <section id="chat" aria-label="Global chat">
-        <button id="chat-toggle" class="surface" aria-label="Global chat" aria-expanded="false">
-          <svg viewBox="0 0 24 24"><path d="M20.5 11.5c0 4.5-3.8 8-8.5 8-1.6 0-3-.3-4.1-.9L3 20l1.5-4.5a7.3 7.3 0 0 1-1-4c0-4.4 3.8-8 8.5-8s8.5 3.6 8.5 8Z"/><path d="M8 11.5h.2m3.7 0h.2m3.7 0h.2"/></svg>
-          <i hidden></i><kbd>Enter</kbd>
-        </button>
-        <div id="chat-window" class="surface" hidden>
-          <div class="chat-header">Chat<button id="close-chat" aria-label="Close chat">×</button></div>
+      <section id="chat" class="surface" aria-label="Global chat">
+        <div id="chat-window" hidden>
+          <div class="chat-header">
+            Chat
+            <button id="close-chat" aria-label="Close chat">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+            </button>
+          </div>
+          <ol id="messages" role="log" aria-live="polite"></ol>
+        </div>
+        <div id="chat-controls">
+          <button id="avatar" type="button" title="Design your avatar" aria-label="Design your avatar">
+            <canvas id="portrait" width="72" height="72" aria-hidden="true"></canvas>
+          </button>
+          <button id="chat-toggle" aria-label="Open chat" aria-controls="chat-window" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5c0 4.5-3.8 8-8.5 8-1.6 0-3-.3-4.1-.9L3 20l1.5-4.5a7.3 7.3 0 0 1-1-4c0-4.4 3.8-8 8.5-8s8.5 3.6 8.5 8Z"/><path d="M8 11.5h.2m3.7 0h.2m3.7 0h.2"/></svg>
+            <i hidden></i><kbd aria-label="Enter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v10H4m5-5-5 5 5 5"/></svg></kbd>
+          </button>
           <form id="join-chat" hidden>
             <input id="chat-name" aria-label="Choose a nickname" placeholder="Choose a nickname" maxlength="32" enterkeyhint="done" required>
             <button type="submit">Join chat</button>
           </form>
-          <ol id="messages" role="log" aria-live="polite"></ol>
-          <form id="send">
+          <form id="send" hidden>
             <input id="message" aria-label="Message everyone" placeholder="Message everyone…" maxlength="120" autocomplete="off" enterkeyhint="send" required>
             <button type="submit" aria-label="Send"><svg viewBox="0 0 24 24"><path d="m3 4 18 8-18 8 3-8Zm3 8h14"/></svg></button>
           </form>
@@ -55,12 +65,12 @@
         </button>
         <button id="next" aria-label="Next dance"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
       </div>
-      <button id="avatar" class="surface" title="Design your avatar (P)" aria-label="Design your avatar">
-        <canvas id="portrait" width="72" height="72" aria-hidden="true"></canvas>
-        <kbd>P</kbd>
-      </button>
     </div>
   </div>
+  <dialog id="pause" aria-label="Paused" class="guide-panel m-auto p-6 text-center">
+    <h2 class="mb-4 text-xl font-bold">Paused</h2>
+    <button class="rounded-lg bg-guide-gold px-6 py-2 font-bold text-black">Resume</button>
+  </dialog>
   <dialog id="settings">
     <form method="dialog"><button class="tool" aria-label="Close settings">×</button></form>
     <h2>Controls</h2>
@@ -71,7 +81,8 @@
       <dt>Zoom</dt><dd>Scroll or pinch</dd>
       <dt>Jump</dt><dd>Space · B · △</dd>
       <dt>Next dance / sit / swing</dt><dd>E · ×</dd>
-      <dt>Avatar</dt><dd>P</dd>
+      <dt>Avatar</dt><dd>Portrait</dd>
+      <dt>Pause / resume</dt><dd>P</dd>
       <dt>Chat</dt><dd>Enter</dd>
     </dl>
     <label>Reduce flashing lights <input type="checkbox" id="reduced"></label>

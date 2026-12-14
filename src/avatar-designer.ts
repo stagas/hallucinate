@@ -980,9 +980,12 @@ export function createAvatarDesigner(
     pitch = Math.max(-0.4, Math.min(0.54, pitch + amount))
   }
 
-  function open() {
+  let firstVisit = false
+  function open(setup = false) {
     if (dialog.open) return
-    if (options.scene && !reducedMotion.matches) {
+    firstVisit = setup
+    close.lastChild!.textContent = setup ? 'Enter Party' : 'Done'
+    if (!setup && options.scene && !reducedMotion.matches) {
       sceneCover?.remove()
       const cover = document.createElement('canvas')
       cover.className = 'pointer-events-none fixed inset-x-0 bottom-0 z-60 h-[var(--city-viewport-height)] w-dvw'
@@ -1023,7 +1026,7 @@ export function createAvatarDesigner(
       })
     }
   }
-  options.trigger?.addEventListener('click', open, listen)
+  options.trigger?.addEventListener('click', () => open(), listen)
   dialog.addEventListener('close', () => {
     delete document.body.dataset.avatarDesigner
     releaseThumbnails()
@@ -1111,7 +1114,7 @@ export function createAvatarDesigner(
   }
   dialog.addEventListener('cancel', event => {
     event.preventDefault()
-    void closeDesigner()
+    if (!firstVisit) void closeDesigner()
   }, listen)
 
   return {

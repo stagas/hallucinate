@@ -33,7 +33,8 @@ For a production build run `bun run build` then `bun start`. Bun serves the enti
 | Jump | Space or B | Triangle |
 | Next dance, sit or stand at a stool, sofa or the tree swing | E | Cross |
 | Previous, toggle or next dance | Bottom controls | Bottom controls |
-| Avatar and nickname | P or portrait | Portrait |
+| Avatar and nickname | Click portrait | Portrait |
+| Pause / resume | P | Resume button when paused |
 | Order at a bar | Click a shelf emoji | Tap a shelf emoji |
 | Global chat | Enter to type or send, Esc to close | Speech bubble and send |
 | Music | Speaker | Speaker |

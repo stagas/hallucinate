@@ -17,7 +17,7 @@ function showMarquee() {
   marquee(gl)
   const economy = adaptiveEconomy()
   function draw(stamp: number) {
-    if (!gl) return
+    if (!gl || loading.hidden) return
     const scale = renderRatio(economy)
     const w = Math.max(1, Math.round(innerWidth * scale)), h = Math.max(1, Math.round(innerHeight * scale))
     if (canvas.width !== w || canvas.height !== h) {
@@ -51,5 +51,6 @@ async function boot() {
 
 boot().catch(error => {
   console.error(error)
+  loading.hidden = false
   loading.textContent = 'Could not enter Party. ' + (error instanceof Error ? error.message : String(error))
 })
