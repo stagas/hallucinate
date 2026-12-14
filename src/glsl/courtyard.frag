@@ -62,6 +62,7 @@ vec4 flameVolume(vec3 point) {
 }
 
 #include "./washroom.glsl"
+#include "./rock.glsl"
 
 void main(){
   if(kind==23||kind==24){
@@ -95,6 +96,10 @@ void main(){
   vec3 view=eye-origin;
   view.xz=mat2(rotation.x,rotation.y,-rotation.y,rotation.x)*view.xz;
   vec3 v=normalize(view-p);
+  if(kind==26){
+    pixel=vec4(rockSurface(n),1.);
+    return;
+  }
   if(kind>=19){
     pixel=vec4(washroomSurface(n,v),1.);
     return;

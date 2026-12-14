@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { createBeachBalls } from '../src/ball-physics.ts'
 import { ballRadius } from '../src/beach-balls.ts'
 import { islandSurface } from '../src/island.ts'
+import { rock } from '../src/rock.ts'
+import { nearProp } from '../src/yard-obstacles.ts'
 import { cacheDirectory } from './local-paths.ts'
 
 type SavedBall = {
@@ -31,8 +33,8 @@ export function openBallStorage() {
     balls[row.id] = {
       position: [row.x, row.y, row.z],
       velocity: [row.vx, row.vy, row.vz],
-      // Recheck elevated saves, including older snapshots asleep in midair.
-      active: !!row.active || row.y > islandSurface(row.x, row.z) + ballRadius + .01,
+      // Wake balls saved in midair or inside the new rock so physics separates them.
+      active: !!row.active || row.y > islandSurface(row.x, row.z) + ballRadius + .01 || nearProp(rock, row.x, row.z, ballRadius),
       wave: row.wave ?? undefined
     }
   }

@@ -6,10 +6,11 @@ import { kiosk, lounges, rugHalf } from '../src/courtyard.ts'
 import { buildGrassField } from '../src/grass-field.ts'
 import { danceWear } from '../src/grass-paths.ts'
 import { grassLayers, visiblePatches } from '../src/grass.ts'
-import { danceFan, stageLocal, stagePoint } from '../src/open-air.ts'
+import { danceFan, deckFront, stageLocal, stagePoint } from '../src/open-air.ts'
 import { rotateTree, tree, uplights } from '../src/tree-site.ts'
 import { anchors } from '../src/tree-swing.ts'
 import type { Vec3 } from '../src/types.ts'
+import { washroom } from '../src/washroom.ts'
 import { bonfire } from '../src/yard-obstacles.ts'
 
 const { width, height, map, texelsPerMeter } = buildGrassField()
@@ -65,7 +66,7 @@ test('the packed rows wear evenly across both sides of the stage', () => {
 test('worn paths curve through taller grass and lighter shortcuts stay greener', () => {
   const main = pixel(2.4, 11), shortcut = pixel(13.2, 8.6)
   expect(heightAt(0, 11)).toBe(255)
-  expect(heightAt(6, 22)).toBe(255)
+  expect(heightAt(6, 22)).toBeGreaterThan(250) // Slight compression at the edge of the stage light.
   expect(map[main + 3]).toBeGreaterThan(0)
   expect(map[main + 3]).toBeLessThan(map[shortcut + 3])
   expect(map[shortcut + 3]).toBeLessThan(230)
@@ -79,6 +80,52 @@ test('worn paths curve through taller grass and lighter shortcuts stay greener',
     if (y) continue
     const d = rugHalf + 1.18
     expect(heightAt(x + d * Math.sin(turns[0]), z + d * Math.cos(turns[0]))).toBeLessThan(230)
+  }
+})
+
+test('outdoor footprints cast a dark edge that fades through shorter, worn grass', () => {
+  function check(x: number, z: number, dx: number, dz: number) {
+    function light(distance: number) {
+      const i = pixel(x + dx * distance, z + dz * distance)
+      return map[i] + 2 * map[i + 1] + map[i + 2]
+    }
+    expect(light(.15)).toBeLessThan(.85 * light(1.65))
+    const worn = heightAt(x + dx, z + dz)
+    expect(worn).toBeGreaterThan(0)
+    expect(worn).toBeLessThan(220)
+  }
+  check(0, 0, 0, 1)
+  check(kiosk.x + kiosk.depth, kiosk.z, 1, 0)
+  check(washroom.x, washroom.z + washroom.depth + 1.28, 0, 1)
+  check(tree.x + tree.radius, tree.z, 1, 0)
+  check(buddha.x - buddha.radius, buddha.z, -1, 0)
+  check(bonfire.x - bonfire.paving, bonfire.z, -1, 0)
+  for (const { x, z, y, turns } of lounges) {
+    if (y) continue
+    const dx = Math.sin(turns[0]), dz = Math.cos(turns[0])
+    check(x + rugHalf * dx, z + rugHalf * dz, dx, dz)
+  }
+  for (const [u, v, direction] of [[0, danceFan.origin, 1], [9, deckFront, 1], [0, -2, -1]]) {
+    const [x, , z] = stagePoint(u, 0, v)
+    const [px, , pz] = stagePoint(u, 0, v + direction)
+    check(x, z, px - x, pz - z)
+    expect(heightAt(2 * x - px, 2 * z - pz)).toBe(0)
+  }
+})
+
+test('the statue and outdoor carpets match the warm grass at the bar', () => {
+  function compare(x: number, z: number, dx: number, dz: number) {
+    for (const distance of [.15, 1.65]) {
+      const bar = pixel(kiosk.x + kiosk.depth + distance, kiosk.z)
+      const sample = pixel(x + dx * distance, z + dz * distance)
+      for (let c = 0; c < 3; c++) expect(Math.abs(map[sample + c] - map[bar + c])).toBeLessThan(12)
+    }
+  }
+  compare(buddha.x - buddha.radius, buddha.z, -1, 0)
+  for (const { x, z, y, turns } of lounges) {
+    if (y) continue
+    const dx = Math.sin(turns[0]), dz = Math.cos(turns[0])
+    compare(x + rugHalf * dx, z + rugHalf * dz, dx, dz)
   }
 })
 

@@ -4,7 +4,8 @@ import { cameraBetween, cameraRadius, type CameraSweep } from './camera-flight.t
 import { roofHeight, wallDepth } from './club-facade.ts'
 import { kiosk, yardSolids } from './courtyard.ts'
 import { terrainReach } from './island.ts'
-import { stageBoxes, stageLocal } from './open-air.ts'
+import { rock } from './rock.ts'
+import { stageBoxes, stageFrame } from './open-air.ts'
 import type { createSwingDoorPhysics } from './swing-doors.ts'
 import { doorwayZ, leafThickness, leafWidth } from './swing-doors.ts'
 import type { Player, Vec3 } from './types.ts'
@@ -52,16 +53,34 @@ export function sweepBuilding(from: Vec3, to: Vec3, radius: number) {
     club = Math.min(club, sweepWalls(washroomWalls, from, to, Math.min(radius, cameraRadius)))
   }
   for (const prop of roundProps) club = Math.min(club, sweepProp(prop, from, to, radius))
-  const [u, v] = stageLocal(from[0], from[2]), [a, b] = stageLocal(to[0], to[2])
+  club = Math.min(club, sweepProp(rock, from, to, radius))
+  // A single foam burst sweeps dozens of segments. Reuse the two endpoints
+  // in stage space and avoid allocating points for every droplet.
+  const [x, z, cos, sin] = stageFrame
+  const u = cos * (from[0] - x) - sin * (from[2] - z), v = sin * (from[0] - x) + cos * (from[2] - z)
+  const a = cos * (to[0] - x) - sin * (to[2] - z), b = sin * (to[0] - x) + cos * (to[2] - z)
   if (Math.min(u, a) > 17 + radius || Math.max(u, a) < -17 - radius || Math.min(v, b) > 7 + radius || Math.max(v, b) < -2 - radius) return club
-  return Math.min(club, sweepWalls(stageWalls, [u, from[1], v], [a, to[1], b], radius))
+  stageFrom[0] = u
+  stageFrom[1] = from[1]
+  stageFrom[2] = v
+  stageTo[0] = a
+  stageTo[1] = to[1]
+  stageTo[2] = b
+  return Math.min(club, sweepWalls(stageWalls, stageFrom, stageTo, radius))
 }
 
+const stageFrom: Vec3 = [0, 0, 0], stageTo: Vec3 = [0, 0, 0]
 const stageWalls: [Vec3, Vec3][] = stageBoxes.map(({ u, v, w, d, top }) => [[u - w, 0, v - d], [u + w, top, v + d]])
 
 function sweepWalls(boxes: [Vec3, Vec3][], from: Vec3, to: Vec3, radius: number) {
   let clear = 1
+  // Include the small contact allowance used by the exact entry test.
+  const margin = 1e-5
+  const padX = radius + margin * Math.abs(to[0] - from[0]), padZ = radius + margin * Math.abs(to[2] - from[2])
+  const left = Math.min(from[0], to[0]) - padX, right = Math.max(from[0], to[0]) + padX
+  const back = Math.min(from[2], to[2]) - padZ, front = Math.max(from[2], to[2]) + padZ
   for (const [low, high] of boxes) {
+    if (left > high[0] || right < low[0] || back > high[2] || front < low[2]) continue
     let entry = -Infinity, exit = Infinity
     for (let i = 0; i < 3; i++) {
       const d = to[i] - from[i]
@@ -76,7 +95,7 @@ function sweepWalls(boxes: [Vec3, Vec3][], from: Vec3, to: Vec3, radius: number)
         exit = Math.min(exit, (d > 0 ? b : a) / d)
       }
     }
-    if (entry >= -1e-7 && exit >= entry) clear = Math.min(clear, Math.max(0, entry - 1e-5))
+    if (entry >= -1e-7 && exit >= entry) clear = Math.min(clear, Math.max(0, entry - margin))
   }
   return clear
 }

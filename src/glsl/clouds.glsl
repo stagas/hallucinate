@@ -2,8 +2,8 @@ uniform highp sampler2D cloudTile;
 uniform vec2 cloudDrift;
 float cloudShape(vec3 ray) {
   vec2 plane = ray.xz / max(ray.y, 0.04) + cloudDrift;
-  float shape = texture(cloudTile, plane * (8.0 / 16.0)).r;
-  float detail = texture(cloudTile, plane * (17.0 / 16.0) + 19.0 / 32.0).r;
+  float shape = textureLod(cloudTile, plane * (8.0 / 16.0), 0.).r;
+  float detail = textureLod(cloudTile, plane * (17.0 / 16.0) + 19.0 / 32.0, 0.).r;
   return shape + detail * 0.2 - 0.69;
 }
 float cloudDensity(vec3 ray, float shape) {

@@ -1,3 +1,4 @@
+import { passes } from './render-passes.ts'
 import { ballRadius, ballStarts, type VisibleBall } from './beach-balls.ts'
 import { doorX, hall } from './berghain.ts'
 import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
@@ -55,26 +56,29 @@ export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTex
   const grass = await createGrass(gl, island, signal)
   const wakes = new Float32Array(4 * ballStarts.length)
   function ground(camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3, balls: readonly VisibleBall[]) {
-    grass(camera, eye, time, feet)
-    gl.useProgram(island)
-    gl.uniformMatrix4fv(land('viewProjection'), false, camera.viewProjection)
-    gl.uniform1f(land('windTime'), time)
-    gl.uniform3fv(land('eye'), eye)
-    gl.uniform3f(land('swimmer'), feet[0], feet[2], Number(inSea(feet[0], feet[2])))
-    let count = 0
-    for (const { position: [x, y, z] } of balls) {
-      const h = y - seaLevel
-      if (h >= ballRadius || !inSea(x, z)) continue
-      const i = count++ * 4
-      wakes[i] = x
-      wakes[i + 1] = z
-      wakes[i + 2] = Math.sqrt(Math.max(0, ballRadius * ballRadius - h * h))
-      wakes[i + 3] = Math.min(1, (ballRadius - h) * 5)
+    if (passes.grass || passes.ground) grass(camera, eye, time, feet)
+    if (passes.ground) {
+      gl.useProgram(island)
+      gl.uniformMatrix4fv(land('viewProjection'), false, camera.viewProjection)
+      gl.uniform1f(land('windTime'), time)
+      gl.uniform3fv(land('eye'), eye)
+      gl.uniform3f(land('swimmer'), feet[0], feet[2], Number(inSea(feet[0], feet[2])))
+      let count = 0
+      for (const { position: [x, y, z] } of balls) {
+        const h = y - seaLevel
+        if (h >= ballRadius || !inSea(x, z)) continue
+        const i = count++ * 4
+        wakes[i] = x
+        wakes[i + 1] = z
+        wakes[i + 2] = Math.sqrt(Math.max(0, ballRadius * ballRadius - h * h))
+        wakes[i + 3] = Math.min(1, (ballRadius - h) * 5)
+      }
+      gl.uniform1i(land('wakeCount'), count)
+      if (count) gl.uniform4fv(land('wakes[0]'), wakes)
+      gl.bindVertexArray(terrain)
+      gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0)
     }
-    gl.uniform1i(land('wakeCount'), count)
-    if (count) gl.uniform4fv(land('wakes[0]'), wakes)
-    gl.bindVertexArray(terrain)
-    gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0)
+    if (!passes.sky) return
     gl.useProgram(sky)
     const { forward, right, up, focalLength } = camera
     const height = 1 / focalLength, width = height * gl.drawingBufferWidth / gl.drawingBufferHeight

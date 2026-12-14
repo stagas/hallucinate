@@ -1,8 +1,10 @@
+import { passes } from './render-passes.ts'
 import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import type { buildCourtyard } from './courtyard-mesh.ts'
 import { menuSize } from './courtyard.ts'
 import fragment from './glsl/courtyard.frag'
 import vertex from './glsl/courtyard.vert'
+import { seededRandom } from './math.ts'
 import type { Vec3 } from './types.ts'
 import { setupVertexArray } from './vertex-array-setup.ts'
 import type { WaterRuns } from './washroom-actions.ts'
@@ -20,6 +22,19 @@ export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTex
   const program = createProgram(gl, vertex, fragment)
   const u = (name: string) => programUniformLocation(gl, program, name)
   gl.useProgram(program)
+  // One small mipmapped volume keeps the stone grain continuous across facets.
+  const rockNoise = gl.createTexture()
+  const random = seededRandom(4817)
+  const noise = new Uint8Array(32 ** 3 * 4)
+  for (let i = 0; i < noise.length; i++) noise[i] = random() * 256
+  gl.activeTexture(gl.TEXTURE2)
+  gl.bindTexture(gl.TEXTURE_3D, rockNoise)
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 32, 32, 32, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise)
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  gl.generateMipmap(gl.TEXTURE_3D)
+  gl.activeTexture(gl.TEXTURE0)
+  gl.uniform1i(u('rockNoise'), 2)
+  signal.addEventListener('abort', () => gl.deleteTexture(rockNoise), { once: true })
   gl.uniform1i(u('menu'), 1)
   gl.uniform1f(u('menuSize'), menuSize)
   const { data, batches, waterFirst } = await loading
@@ -64,12 +79,13 @@ export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTex
       if (!boundsInFrustum(camera.frustum, x - r, 0, z - r, x + r, r > 4 ? 9 : 2, z + r)) continue
       if (batch.detail === 'fixtures' && (eye[0] - x) ** 2 + (eye[2] - z) ** 2 > 32 ** 2) continue
       if (batch.detail === 'washroom') gl.uniform3fv(stallState, doors.state())
-      if (batch.halos) visible.push(batch)
+      if (passes.yardHalos && batch.halos) visible.push(batch)
+      if (!passes.yard) continue
       gl.uniform2fv(rotation, batch.rotation)
       gl.uniform3fv(origin, batch.center)
       gl.drawArrays(gl.TRIANGLES, first, count)
     }
-    for (const [fixture, run] of water) {
+    if (passes.water) for (const [fixture, run] of water) {
       const [x, y, z] = fixture.outlet
       if (!boundsInFrustum(camera.frustum, x - .2, y - .01, z - .25, x + .2, y + .26, z + .25)) continue
       gl.uniform2f(rotation, 1, 0)
@@ -77,6 +93,7 @@ export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTex
       gl.uniform1f(elapsed, run.elapsed)
       gl.drawArrays(gl.TRIANGLE_STRIP, waterFirst + (fixture.kind === 'tap' ? 66 : 0), 66)
     }
+    if (!visible.length) return
     gl.enable(gl.BLEND)
     gl.depthMask(false)
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)

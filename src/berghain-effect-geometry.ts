@@ -1,25 +1,28 @@
 // Adapted from Club's strobe meshes and smoke texture (MIT).
 import { clamp } from './math.ts'
 
+export const outerRadiusX = 1.75, outerRadiusZ = 2.2
+
 export function createClubBeamGeometry() {
   const vertices: number[] = []
-  const add = (localX: number, localZ: number, localY: number, kind: number, u: number, v: number, glow: number, haze: number) => {
-    vertices.push(localX, localZ, localY, kind, u, v, glow, haze)
-  }
+  // Both ends of the segment are shared by all six vertices. Each triangle
+  // can reconstruct its plane once the instance supplies the two radii.
   const addBeam = (a: number, b: number, uA: number, uB: number) => {
-    add(Math.cos(a), Math.sin(a), 0, 0, uA, 0, 0.18, 1)
-    add(Math.cos(b), Math.sin(b), 0, 0, uB, 0, 0.18, 1)
-    add(Math.cos(b), Math.sin(b), 1, 0, uB, 1, 1, 1)
-    add(Math.cos(a), Math.sin(a), 0, 0, uA, 0, 0.18, 1)
-    add(Math.cos(b), Math.sin(b), 1, 0, uB, 1, 1, 1)
-    add(Math.cos(a), Math.sin(a), 1, 0, uA, 1, 1, 1)
+    const ax = Math.cos(a), az = Math.sin(a), bx = Math.cos(b), bz = Math.sin(b)
+    const add = (x: number, z: number, y: number, u: number) => {
+      vertices.push(x, z, y, 0, u, y, y ? 1 : .18, 1, ax, az, bx, bz)
+    }
+    add(ax, az, 0, uA)
+    add(bx, bz, 0, uB)
+    add(bx, bz, 1, uB)
+    add(ax, az, 0, uA)
+    add(bx, bz, 1, uB)
+    add(ax, az, 1, uA)
   }
-  const addPool = (x: number, z: number, glow: number) => add(x, z, 0, 1, 0, 0, glow, 0)
+  const addPool = (x: number, z: number, glow: number) => vertices.push(x, z, 0, 1, 0, 0, glow, 0, 0, 0, 0, 0)
   const beamSegments = 12
   const poolSegments = 16
   const innerRadius = 0.82
-  const outerRadiusX = 1.75
-  const outerRadiusZ = 2.2
 
   for (let i = 0; i < beamSegments; i++) {
     addBeam((i / beamSegments) * Math.PI * 2, ((i + 1) / beamSegments) * Math.PI * 2, i / beamSegments, (i + 1) / beamSegments)
@@ -48,7 +51,7 @@ export function createClubBeamGeometry() {
     addPool(innerBX, innerBZ, 0.34)
   }
 
-  return { data: new Float32Array(vertices), count: vertices.length / 8 }
+  return { data: new Float32Array(vertices), count: vertices.length / 12 }
 }
 
 export function createClubSmokeMap(context: WebGL2RenderingContext) {

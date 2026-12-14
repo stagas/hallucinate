@@ -130,6 +130,7 @@ export function createSprays() {
     set(source: Source, code: number) {
       const stream = streams.get(source)
       if (stream) {
+        if (stream.code === code) return
         // A press and release can arrive in the same frame.
         const pressed = code & ~stream.code & 3
         stream.tapped |= pressed
@@ -146,8 +147,8 @@ export function createSprays() {
     },
     update(dt: number, local: Source) {
       time += dt
-      bubbles.expire(time)
-      foam.expire(time)
+      if (bubbles.end) bubbles.expire(time)
+      if (foam.end) foam.expire(time)
       if (!streams.size) return
       const [x, , z] = local.position
       for (const [source, stream] of streams) {

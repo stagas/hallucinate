@@ -72,42 +72,47 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
   const encode = createClientMotionEncoder()
   let socket: WebSocket, self = 0, delay = 500, next = 0
   let firstJoin = true
-  let previous: MotionPacket | undefined
-  let sentStyle = local.style
+  // The encoder writes into reusable wire buffers. Keep the last transmitted
+  // values here too, so both idle checks and motion sends avoid a new object.
+  const packet: MotionPacket = { x: 0, y: 0, height: 0, angle: 0, moving: false, idleClipIndex: 0, jetpackFlight: 'ground' }
+  let sentStyle: MotionPacket['style']
   let lastSent = 0
   const pushes = new Map<number, number>()
 
   function send(stamp: number) {
-    if (socket.readyState !== WebSocket.OPEN || stamp < next) return
+    if (stamp < next || socket.readyState !== WebSocket.OPEN) return
     next = stamp + motionInterval
     if (pending.size) {
       socket.send(encodeNudges(crowd, pending))
       pending.clear()
       lastNudge = stamp
     }
-    for (const [index, angle] of pushes) socket.send(encodeDoorPush(index, angle))
-    pushes.clear()
-    const [x, y, z] = local.position
-    const packet: MotionPacket = {
-      x: sceneToProtocol(x),
-      y: sceneToProtocol(z),
-      height: sceneToProtocol(y),
-      angle: angleToProtocol(local.turn),
-      moving: local.mode === 'run' || local.mode === 'walk' || local.mode === 'swimMove',
-      jumpTime: local.mode === 'jump' ? local.modeTime : undefined,
-      idleClipIndex: local.idleClipIndex,
-      jetpackFlight: 'ground',
-      seatedPose: local.seated ? local.seatPose : undefined,
-      spray: localSpray,
-      style: !previous || sentStyle !== local.style ? local.style : undefined
+    if (pushes.size) {
+      for (const [index, angle] of pushes) socket.send(encodeDoorPush(index, angle))
+      pushes.clear()
     }
+    const [px, py, pz] = local.position
+    const x = sceneToProtocol(px), y = sceneToProtocol(pz), height = sceneToProtocol(py)
+    const angle = angleToProtocol(local.turn)
+    const moving = local.mode === 'run' || local.mode === 'walk' || local.mode === 'swimMove'
+    const jumpTime = local.mode === 'jump' ? local.modeTime : undefined
+    const seatedPose = local.seated ? local.seatPose : undefined
     if (
-      previous && !packet.style && packet.x === previous.x && packet.y === previous.y && packet.height === previous.height
-      && packet.moving === previous.moving && packet.angle === previous.angle && packet.jumpTime === previous.jumpTime
-      && packet.idleClipIndex === previous.idleClipIndex && packet.seatedPose === previous.seatedPose && packet.spray === previous.spray
+      sentStyle === local.style && packet.x === x && packet.y === y && packet.height === height
+      && packet.moving === moving && packet.angle === angle && packet.jumpTime === jumpTime
+      && packet.idleClipIndex === local.idleClipIndex && packet.seatedPose === seatedPose && packet.spray === localSpray
     ) return
+    packet.x = x
+    packet.y = y
+    packet.height = height
+    packet.angle = angle
+    packet.moving = moving
+    packet.jumpTime = jumpTime
+    packet.idleClipIndex = local.idleClipIndex
+    packet.seatedPose = seatedPose
+    packet.spray = localSpray
+    packet.style = sentStyle !== local.style ? local.style : undefined
     socket.send(encode(packet))
-    previous = packet
     sentStyle = local.style
     lastSent = stamp
   }
@@ -156,7 +161,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
     socket.binaryType = 'arraybuffer'
     socket.onopen = () => {
       socket.send(encodeClientChat(C_NICKNAME, nickname))
-      previous = undefined
+      sentStyle = undefined
       next = 0
       send(performance.now())
     }

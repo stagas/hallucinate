@@ -22,6 +22,7 @@ uniform vec3 beamEye;
 out vec4 effectData;
 out vec3 effectVector;
 flat out vec4 effectFlat;
+flat out float planeDistance;
 #include "./strobe.glsl"
 
 void berghainBeams() {
@@ -55,6 +56,16 @@ void berghainBeams() {
     return;
   }
   if (paint.w < 0.5 && laser) strobe *= 0.55;
+  // The numerator of |dot(N, eye - position)| is constant over a triangle.
+  // Each pair shares a diagonal, but has distinct top and bottom tangents.
+  if (!laser && pool < 0.5) {
+    vec2 a = attribute5.xy, b = attribute5.zw;
+    vec2 edge = (b-a) * (gl_VertexID % 6 < 3 ? instanceBeamRadius.xx : instanceBeamRadius.yz);
+    vec3 start = instanceTop + vec3(a.x, 0., a.y) * instanceBeamRadius.x;
+    vec3 end = instanceHit + vec3(b.x * instanceBeamRadius.y, 0., b.y * instanceBeamRadius.z);
+    vec3 normal = normalize(cross(vec3(edge.x, 0., edge.y), end-start));
+    planeDistance = abs(dot(normal, beamEye-start));
+  }
   effectData = vec4(paint.xy, glow * instanceMeta.z * strobe, paint.w);
   effectVector = position;
   effectFlat = vec4(strobeId, color);

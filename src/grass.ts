@@ -1,10 +1,10 @@
-import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
+import { passes } from './render-passes.ts'
+import { boundsInFrustum, type CameraMatrix, sameFrustum } from './camera-matrix.ts'
 import fragment from './glsl/grass.frag'
 import vertex from './glsl/grass.vert'
 import type { buildGrassField } from './grass-field.ts'
 import { beachRadius, islandDistanceSq, islandZ } from './island.ts'
 import { seededRandom } from './math.ts'
-import { stageFrame } from './open-air.ts'
 import type { Vec3 } from './types.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
 
@@ -88,7 +88,7 @@ export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgr
     gl.enableVertexAttribArray(2)
     gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 8, 0)
     gl.vertexAttribDivisor(2, 1)
-    return { vao, instances, offsets, reach, count: patch.length / 8 }
+    return { vao, instances, offsets, reach, count: patch.length / 8, patches: 0 }
   })
   gl.bindVertexArray(null)
   const { tile, size, map, width, height, texelsPerMeter } = await field
@@ -97,7 +97,6 @@ export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgr
     const location = (name: string) => programUniformLocation(gl, shader, name)
     gl.uniform1i(location('meadow'), 1)
     gl.uniform1i(location('yardLight'), 2)
-    gl.uniform4f(location('stageFrame'), ...stageFrame)
     gl.uniform2f(location('yardScale'), texelsPerMeter / width, texelsPerMeter / height)
   }
   const surface = gl.createTexture(), lighting = gl.createTexture()
@@ -111,27 +110,42 @@ export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgr
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
 
+  // Only the eye and frustum choose the visible tiles. Wind and trampling
+  // remain live in the shader, even with no instance uploads.
+  const lastPlanes = new Float64Array(24)
+  let lastX = NaN, lastY = NaN, lastZ = NaN
   return (camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3) => {
     gl.activeTexture(gl.TEXTURE2)
     gl.bindTexture(gl.TEXTURE_2D, lighting)
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, surface)
     gl.activeTexture(gl.TEXTURE0)
-    if (eye[1] >= grassLayers[0].reach) return
+    // The terrain also samples the two textures bound above.
+    if (!passes.grass || eye[1] >= grassLayers[0].reach) return
     gl.useProgram(program)
     gl.uniform1f(u('windTime'), time)
     gl.uniform3fv(u('feet'), feet)
     gl.uniform3fv(u('eye'), eye)
     gl.uniform2f(u('right'), camera.right[0], camera.right[2])
     gl.uniformMatrix4fv(u('viewProjection'), false, camera.viewProjection)
-    for (const { vao, instances, offsets, reach, count } of batches) {
-      const patches = visiblePatches(camera, eye, reach, offsets)
-      if (!patches) continue
+    const changed = eye[0] !== lastX || eye[1] !== lastY || eye[2] !== lastZ || !sameFrustum(lastPlanes, camera.frustum)
+    if (changed) {
+      lastPlanes.set(camera.frustum)
+      lastX = eye[0]
+      lastY = eye[1]
+      lastZ = eye[2]
+    }
+    for (const batch of batches) {
+      const { vao, instances, offsets, reach, count } = batch
+      if (changed) batch.patches = visiblePatches(camera, eye, reach, offsets)
+      if (!batch.patches) continue
       gl.uniform1f(u('reach'), reach)
       gl.bindVertexArray(vao)
-      gl.bindBuffer(gl.ARRAY_BUFFER, instances)
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, offsets, 0, patches * 2)
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, count, patches)
+      if (changed) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, instances)
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, offsets, 0, batch.patches * 2)
+      }
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, count, batch.patches)
     }
   }
 }

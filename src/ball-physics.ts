@@ -6,6 +6,7 @@ import { kiosk, seatingGroups, yardSolids } from './courtyard.ts'
 import { beachRadius, islandSurface, islandZ, seaLevel, shoreRadius, worldLimit } from './island.ts'
 import { clamp } from './math.ts'
 import { stageBoxes, stageFrame, stagePoint } from './open-air.ts'
+import { rock } from './rock.ts'
 import { anchors } from './tree-swing.ts'
 import type { Player } from './types.ts'
 import { washroom } from './washroom.ts'
@@ -59,7 +60,7 @@ for (const { u, v, w, d, top } of stageBoxes) {
   const [x, , z] = stagePoint(u, 0, v)
   add({ x, z, w, d, top, c: stageFrame[2], s: stageFrame[3] })
 }
-for (const { x, z, radius, height } of roundProps) add({ x, z, radius, top: height })
+for (const { x, z, radius, height } of [...roundProps, rock]) add({ x, z, radius, top: height })
 for (const a of anchors) add({ x: a.x, z: a.z, w: a.halfWidth, d: .14, c: a.cos, s: a.sin, top: a.pivot })
 
 // Each room owns only its moving colliders. Don't rebuild the scenery on a nudge.

@@ -2,6 +2,7 @@ import { doorX, hall } from './berghain.ts'
 import { characterHeight, characterSoleHeight } from './character-data.ts'
 import { seatingGroups } from './courtyard.ts'
 import { stageBoxes, stageDistanceSq } from './open-air.ts'
+import { rock, rockEdges, rockLip } from './rock.ts'
 import { type CollisionEdge, slideCircle } from './slide-circle.ts'
 import type { DoorObstacle } from './swing-doors.ts'
 import type { Player, Point, Vec3 } from './types.ts'
@@ -74,6 +75,12 @@ export function collideRoom(
   for (const { prop, outline } of roundBases) {
     if (!nearProp(prop, ox, oz, 2)) continue
     for (const edge of outline) {
+      edge.radius = propRadius
+      edges.push(edge)
+    }
+  }
+  if (from[1] - characterSoleHeight + step < rockLip && nearProp(rock, ox, oz, 2)) {
+    for (const edge of rockEdges) {
       edge.radius = propRadius
       edges.push(edge)
     }

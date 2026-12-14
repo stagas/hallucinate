@@ -60,8 +60,10 @@ test('offscreen crowd bounds follow extended arms, camera turns and nudges', () 
   expect(actors).toHaveLength(0)
 })
 
-function recordDancerDraws() {
+function recordDancerDraws(gpuGarments = false) {
   const calls: number[][] = [], uploads: number[] = [], types: number[] = []
+  const textures: Float32Array[] = []
+  let mesh = new Float32Array(0)
   let offset = [0, 0, 0]
   const gl = {
     UNSIGNED_SHORT: 0x1403,
@@ -72,6 +74,15 @@ function recordDancerDraws() {
     createVertexArray() {
       return {}
     },
+    createTexture() {
+      return {}
+    },
+    bindTexture() {},
+    texParameteri() {},
+    texImage2D() {},
+    texSubImage2D(_target: number, _level: number, _x: number, _y: number, w: number, h: number, _format: number, _type: number, data: Float32Array) {
+      textures.push(data.slice(0, w * h * 4))
+    },
     bindBuffer() {},
     bindVertexArray() {},
     enableVertexAttribArray() {},
@@ -81,14 +92,66 @@ function recordDancerDraws() {
     },
     bufferData(_: unknown, data: Float32Array | Uint16Array | Uint32Array, _usage: number, _start: number, count: number) {
       uploads.push(count * data.BYTES_PER_ELEMENT)
+      if (gpuGarments && data instanceof Float32Array) mesh = data.slice(0, count)
     },
     drawElements(_: unknown, count: number, type: number, start: number) {
       types.push(type)
       calls.push([start / (type === 0x1403 ? 2 : 4), count, ...offset])
     }
   } as unknown as WebGL2RenderingContext
-  return { calls, uploads, types, submit: createDancerBuffer(gl, null) }
+  return { calls, uploads, types, textures, mesh: () => mesh, submit: createDancerBuffer(gl, null, gpuGarments) }
 }
+
+test('resident garments reuse the mesh across samples and the whole pose across nudges', async () => {
+  const bytes = Bun.gunzipSync(await Bun.file(new URL('../public' + danceFormat.path(8), import.meta.url)).bytes())
+  const clip = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2)
+  const draw = createPartyDraw(await testRig(), [], [undefined, clip], true)
+  const style = {
+    ...defaultPlayerStyle,
+    hairIndex: 0,
+    bodyIndex: 1,
+    bottomStyleIndex: bottomColors.findIndex(b => b.mode === 'skirt' && b.cut)
+  }
+  const player = createPlayer(style, [0, characterSoleHeight, 28], 1)
+  const actor = createPlayer(style, [1, characterSoleHeight, 30], 2)
+  actor.crowdDancer = true
+  actor.idleClipIndex = 1
+  const sample = (frame: number) => draw(player, [actor], [0, 2, 25], 1, frame / danceFps).batches[1]
+  const { submit, mesh, uploads, textures, calls } = recordDancerDraws(true)
+  const batch = sample(227)
+  submit(batch)
+  expect(mesh().length).toBe(batch.vertices.length / 11 * 12)
+  expect(textures).toHaveLength(1)
+  expect(textures[0].byteLength).toBeLessThan(batch.vertices.length / 11 * 16)
+  const spans = batch.vertices.indexedSpans!
+  const skirt = spans.at(-1)!
+  const pose = skirt.colorPose!
+  expect(pose).toBeDefined()
+  const section = (mesh()[skirt.start * 12 + 11] >> 1) - 1
+  const shape = textures[0][section * 16 + 15]
+  expect(shape).toBeGreaterThan(0)
+  expect(textures[0][shape * 4] & 1).toBe(1)
+  uploads.length = 0
+  actor.position[0] += .125
+  submit(sample(227))
+  expect(calls.at(-1)!.slice(2)).toEqual([.125, 0, 0])
+  expect(textures).toHaveLength(1)
+  submit(sample(259))
+  expect(skirt.colorPose).toBe(pose)
+  expect(textures).toHaveLength(2)
+  expect(textures[1]).not.toEqual(textures[0])
+  expect(uploads).toEqual([])
+
+  // A new outfit must replace the saved local coordinates and paint.
+  const other = createPlayer({ ...style, bottomStyleIndex: 0 }, [...actor.position], 3)
+  other.crowdDancer = true
+  other.idleClipIndex = 1
+  submit(draw(player, [other], [0, 2, 25], 1, 10).batches[1])
+  expect(uploads.length).toBeGreaterThan(0)
+  // Designer thumbnails still require CPU positions for framing.
+  const preview = draw(player, [], [0, 2, 25], 1, 1, true)
+  expect(preview.batches[0].vertices.indexedSpans!.every(span => !span.colorPose)).toBeTrue()
+})
 
 test('dancer index width changes before the WebGL restart index can hide a triangle', () => {
   const { submit, uploads, types } = recordDancerDraws()

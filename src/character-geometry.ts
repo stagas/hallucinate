@@ -135,7 +135,7 @@ export function reusableGarmentPose(
   headDetails: GarmentColorPose['headDetails']
 ) {
   const spans = target.indexedSpans
-  const pose = spans && target.previousPoses?.[spans.length]
+  const pose = spans && target.spanRecords?.[spans.length]?.colorPose
   if (!pose || pose.coordinates !== coordinates || pose.positionOffsets !== positionOffsets || pose.sections !== sections) return undefined
   pose.revision++
   pose.headAspect = headAspect
@@ -268,7 +268,6 @@ export type VertexWriter = VertexBufferCache & {
   spanRecords?: SurfaceSpan[]
   packGarmentPose?: boolean
   garmentColorBudget?: { remaining: number }
-  previousPoses?: readonly (GarmentColorPose | undefined)[]
   garmentPose?: Float32Array<ArrayBuffer>
   pooled?: boolean
   pooledData?: Float32Array<ArrayBuffer>
@@ -289,7 +288,6 @@ export function createVertexWriter(data = emptyVertexData, pooled = false): Vert
     spanRecords: undefined,
     packGarmentPose: false,
     garmentColorBudget: undefined,
-    previousPoses: undefined,
     garmentPose: undefined,
     pooled,
     pooledData: undefined
@@ -314,6 +312,7 @@ export function appendSurfaceSpan(
   const index = spans.length
   let span = records?.[index]
   if (span) {
+    if (span.colorPose && span.colorPose !== colorPose) releaseGarmentValues(span.colorPose.values)
     span.start = start
     span.topology = topology
     span.material = material

@@ -10,6 +10,7 @@ import {
   vertexWriterData
 } from './character-geometry.ts'
 import { uploadFloatBuffer } from './character-gpu.ts'
+import { createGarmentStream, garmentVertexBytes } from './garment-gpu.ts'
 import type { Player, Vec3 } from './types.ts'
 import { setupVertexArray } from './vertex-array-setup.ts'
 
@@ -28,9 +29,10 @@ type DancerRange = {
   dz: number
 }
 
-export function createDancerBatch() {
+export function createDancerBatch(gpuGarments = false) {
   const vertices = createPrivateVertexWriter()
   vertices.indexedSpans = []
+  if (gpuGarments) vertices.garmentColorBudget = { remaining: Infinity }
   const boxes = createVertexWriter(), hair = createVertexWriter()
   const actors: Player[] = [], ranges: DancerRange[] = []
   return {
@@ -62,8 +64,6 @@ function buildPose(batch: DancerBatch, drawActor: DrawActor) {
   let extra = 0, span = 0
   for (let i = 0; i < actors.length; i++) {
     const actor = actors[i]
-    // Age scaling edits the interleaved vertices after fitting.
-    vertices.packGarmentPose = actor.resolvedStyle.age.size === 1
     drawActor(actor, batch)
     // Plain triangles and indexed garments share the same element buffer.
     while (span < spans.length) {
@@ -159,7 +159,7 @@ export function cullDancers(actors: Player[], planes: Frustum, pose: Vec3[]) {
 
 // Most samples need a single draw. If the camera reveals new dancers between
 // samples, give just those entrants a second buffer until the next pose tick.
-export function createDancerClip() {
+export function createDancerClip(gpuGarments = false) {
   const actors: Player[] = [], cached: Player[] = []
   const batches: DancerBatch[] = []
   let sample: number | undefined, clip: Int16Array | undefined, used = 0
@@ -175,7 +175,7 @@ export function createDancerClip() {
       for (const actor of actors) {
         if (cached.includes(actor)) continue
         if (!fresh) {
-          fresh = batches[used] ??= createDancerBatch()
+          fresh = batches[used] ??= createDancerBatch(gpuGarments)
           fresh.begin()
           used++
         }
@@ -253,11 +253,12 @@ function createDancerStreams(gl: WebGL2RenderingContext, poseBuffer: WebGLBuffer
   }
 }
 
-export function createDancerBuffer(gl: WebGL2RenderingContext, offset: WebGLUniformLocation | null) {
+export function createDancerBuffer(gl: WebGL2RenderingContext, offset: WebGLUniformLocation | null, gpuGarments = false) {
   const array = gl.createVertexArray(), buffer = gl.createBuffer(), elements = gl.createBuffer()
-  setupVertexArray({ gl, array, buffer, stride: 44, usage: gl.STREAM_DRAW })
+  setupVertexArray({ gl, array, buffer, stride: gpuGarments ? garmentVertexBytes : 44, usage: gl.STREAM_DRAW })
   gl.bindVertexArray(array)
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elements)
+  const garments = gpuGarments ? createGarmentStream(gl, buffer) : undefined
   let streams: ReturnType<typeof createDancerStreams> | undefined
   let revision = -1, count = 0, previousSize = -1
   let indices: Uint16Array | Uint32Array = new Uint16Array(0)
@@ -279,7 +280,8 @@ export function createDancerBuffer(gl: WebGL2RenderingContext, offset: WebGLUnif
         length += topology.indices.length - topology.vertexCount
         if (starts[i] !== start || layouts[i] !== topology.indices) changed = true
       }
-      if (batch.actors.length) {
+      if (garments) garments(vertices, changed)
+      else if (batch.actors.length) {
         streams ??= createDancerStreams(gl, buffer)
         streams(vertices, changed)
       } else uploadFloatBuffer(gl, buffer, vertexWriterData(vertices))
@@ -306,7 +308,7 @@ export function createDancerBuffer(gl: WebGL2RenderingContext, offset: WebGLUnif
         previousSize = size
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.DYNAMIC_DRAW, 0, count)
       }
-    }
+    } else garments?.()
     if (!batch.partial) {
       if (count) gl.drawElements(gl.TRIANGLES, count, indexType, 0)
       return

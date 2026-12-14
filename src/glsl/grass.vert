@@ -18,11 +18,16 @@ void main() {
   vec2 shift = mat2(.381,.232,-.146,.312) * origin;
   vec2 p = origin + patchSize * fract(root.xy + shift);
   float d = distance(eye, vec3(p.x,0.,p.y));
+  float shore = distance(p,vec2(0.,lawn.x));
+  // All three corners share a root. Skip only fully collapsed blades.
+  if (d >= reach || shore >= lawn.y) {
+    gl_Position = vec4(2.,2.,2.,1.);
+    return;
+  }
   float fade = 1. - smoothstep(reach * (.54 + .23*root.w), reach, d);
   vec4 light = grassLight(p);
   vec2 growth = textureLod(meadow, p * turfScale, 0.).gb;
   vec2 wind = grassWind(p);
-  float shore = distance(p,vec2(0.,lawn.x));
   fade *= 1. - smoothstep(lawn.y - 2.4, lawn.y, shore);
   float size = fade * light.a * (.67 + .68*growth.x);
   float tip = 1. - abs(shape.w);

@@ -1,3 +1,4 @@
+import { passes } from './render-passes.ts'
 import type { createAvatarDesigner } from './avatar-designer.ts'
 import { avatarBackdropFragment, avatarThumbnailScene, createAvatarStudio, fitAvatarThumbnail } from './avatar-studio.ts'
 import { drinks, menuArtwork, tileSize } from './bars.ts'
@@ -126,7 +127,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     assets, hair, tree, courtyard, landscape, statue, artwork.ready, clips
   ])
   const hairGpu = meshes.map(mesh => createHairRenderMesh(gl, mesh))
-  const draw = createPartyDraw(rig, meshes, dances.clips)
+  const gpuGarments = gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) > 0
+  const poseSampler = body.uniform('garmentPose')
+  const draw = createPartyDraw(rig, meshes, dances.clips, gpuGarments)
   const dancerBuffers = new Map<DancerBatch, ReturnType<typeof createDancerBuffer>>()
 
   function people(
@@ -146,25 +149,32 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   ) {
     const data = draw(character, players, eye, time, songTime, preview, item, stageTime, sprays, frustum)
     if (item) fitAvatarThumbnail(matrix, data.vertices)
-    body.use(matrix, songTime, eye, preview)
-    gl.uniform1i(body.uniform('steady'), Number(steady))
-    gl.uniform1i(body.uniform('exteriorVisible'), Number(exteriorVisible))
-    if (exteriorVisible) {
-      gl.uniform1f(body.uniform('stageTime'), stageTime)
-      gl.uniform3fv(body.uniform('fireLamp'), fireLamp)
+    if (preview || passes.bodies) {
+      body.use(matrix, songTime, eye, preview)
+      gl.uniform1i(body.uniform('steady'), Number(steady))
+      gl.uniform1i(body.uniform('exteriorVisible'), Number(exteriorVisible))
+      if (exteriorVisible) {
+        gl.uniform1f(body.uniform('stageTime'), stageTime)
+        gl.uniform3fv(body.uniform('fireLamp'), fireLamp)
+      }
+      artwork.bind(body.program)
+      gl.uniform1i(mode, 2)
+      // Keep an ordinary texture bound for the preview shader's unused sampler.
+      if (gpuGarments && !preview) gl.activeTexture(gl.TEXTURE3)
+      gl.uniform1i(poseSampler, gpuGarments && !preview ? 3 : 2)
+      for (const batch of data.batches) {
+        let drawBatch = dancerBuffers.get(batch)
+        if (!drawBatch) dancerBuffers.set(batch, drawBatch = createDancerBuffer(gl, dancerOffset, !!batch.vertices.garmentColorBudget))
+        drawBatch(batch)
+      }
+      if (gpuGarments && !preview) gl.activeTexture(gl.TEXTURE0)
+      if (data.boxes.length) {
+        gl.uniform1i(mode, 1)
+        uploadFloatBuffer(gl, instances, data.boxes)
+        drawCharacterBoxes(gl, boxArray, geometry.count, data.boxes.length / 17, 0)
+      }
     }
-    artwork.bind(body.program)
-    gl.uniform1i(mode, 2)
-    for (const batch of data.batches) {
-      let drawBatch = dancerBuffers.get(batch)
-      if (!drawBatch) dancerBuffers.set(batch, drawBatch = createDancerBuffer(gl, dancerOffset))
-      drawBatch(batch)
-    }
-    if (data.boxes.length) {
-      gl.uniform1i(mode, 1)
-      uploadFloatBuffer(gl, instances, data.boxes)
-      drawCharacterBoxes(gl, boxArray, geometry.count, data.boxes.length / 17, 0)
-    }
+    if (!preview && !passes.hair) return
     updateHairInstances(gl, hairGpu, data.hair, undefined, activeHair, undefined, frustum)
     hairPass.use(matrix, songTime, eye, preview)
     gl.uniform1i(hairPass.uniform('steady'), Number(steady))
@@ -255,34 +265,36 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       if (!enclosed && (outside || throughDoor)) {
         gl.activeTexture(gl.TEXTURE0)
         gl.bindTexture(gl.TEXTURE_2D, effects.texture)
-        if (outside) exterior.building(camera, eye, songTime, lights)
-        drawTree(camera, swings)
+        if (outside && passes.facade) exterior.building(camera, eye, songTime, lights)
+        if (passes.tree) drawTree(camera, swings)
       }
-      if (showStage) {
+      if (showStage && (passes.stage || passes.stageHalos)) {
         stage.use(matrix, stageTime, eye)
         gl.uniform1i(stage.uniform('steady'), Number(reduced))
         gl.uniform1i(stage.uniform('playing'), Number(playing === 'openAir'))
         gl.activeTexture(gl.TEXTURE0)
         gl.bindTexture(gl.TEXTURE_2D, title)
         gl.bindVertexArray(stageArray)
-        gl.drawArrays(gl.TRIANGLES, 0, mesh.opaque)
+        if (passes.stage) gl.drawArrays(gl.TRIANGLES, 0, mesh.opaque)
       }
       if (outside || throughDoor) {
         if (!enclosed) {
-          drawBuddha(camera)
-          drawBalls(camera, eye, balls)
-          exterior.ground(camera, eye, time, player.position, balls)
+          if (passes.statue) drawBuddha(camera)
+          if (passes.balls) drawBalls(camera, eye, balls)
+          if (passes.grass || passes.ground || passes.sky) exterior.ground(camera, eye, time, player.position, balls)
         }
         // One intensity sample per frame for the hearth, furniture, bodies and hair.
         fireLamp[2] = reduced ? 1 : 1 + .064 * Math.sin(time * 5.7) + .043 * Math.sin(time * 9.3 + .8 * Math.sin(time * 3.1))
-        drawYard(camera, eye, stageTime, reduced, fireLamp, stallDoors, water, enclosed)
+        if (passes.yard || passes.yardHalos || passes.water) drawYard(camera, eye, stageTime, reduced, fireLamp, stallDoors, water, enclosed)
       }
-      if (turns) doors(matrix, turns, eye, .63, !showRoom)
+      if (turns && passes.doors) doors(matrix, turns, eye, .63, !showRoom)
       // Let opaque dancers occlude the more expensive mirror reflections.
-      people(matrix, eye, player, visible, time, songTime, reduced, false, undefined, outside || throughDoor, stageTime, sprays, frustum)
+      if (passes.bodies || passes.hair) {
+        people(matrix, eye, player, visible, time, songTime, reduced, false, undefined, outside || throughDoor, stageTime, sprays, frustum)
+      }
       // The current pose supplies both tips, including the first frame of a tap.
       sprays.update(dt, player)
-      if (showStage) {
+      if (showStage && passes.stageHalos) {
         gl.useProgram(stage.program)
         gl.bindVertexArray(stageArray)
         gl.enable(gl.BLEND)
@@ -291,9 +303,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
         gl.drawArrays(gl.TRIANGLES, mesh.opaque, mesh.halos)
         gl.depthMask(true)
         gl.disable(gl.BLEND)
-        effects.outdoor(camera, eye, stageTime, reduced)
       }
-      if (showRoom) {
+      if (showStage && (passes.stageBeams || passes.stageLasers)) effects.outdoor(camera, eye, stageTime, reduced)
+      if (showRoom && passes.hall) {
         room.use(matrix, songTime, eye)
         gl.uniform1i(room.uniform('steady'), Number(reduced))
         gl.uniform3f(room.uniform('screen'), screen.half, screen.bottom, screen.top)
@@ -304,9 +316,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
         gl.bindTexture(gl.TEXTURE_2D, title)
         gl.bindVertexArray(roomArray)
         gl.drawArrays(gl.TRIANGLES, 0, interior.length / 11)
-        effects.draw(hall, camera, eye, songTime, lights)
       }
-      drawSprays(camera, sprays)
+      if (showRoom && (passes.smoke || passes.clubBeams || passes.clubLasers)) effects.draw(hall, camera, eye, songTime, lights)
+      if (passes.bubbles || passes.foam) drawSprays(camera, sprays)
     }
   }
 }

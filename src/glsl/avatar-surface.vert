@@ -25,6 +25,7 @@ out vec3 normalPosition;
 flat out float light;
 flat out float material;
 
+#include "./garment-position.glsl"
 
 void main() {
   vec3 point = position;
@@ -37,13 +38,29 @@ void main() {
     patternUv = vec2(0.0);
     floorHeight = 0.0;
   } else {
-    point += dancerOffset;
-    normalPosition = avatarSurfaceMode >= 2 ? point : point - worldEye;
     baseColor = colorOrBoxShade;
     light = glowOrBoxStart.x;
     material = materialOrBoxEnd.x;
     patternUv = uvOrBoxSide.xy;
     floorHeight = heightOrBoxUp.x;
+    // A single-component CPU attribute leaves y at zero. Positive IDs
+    // identify garment sections and negative IDs address loose vertices.
+    int id = int(heightOrBoxUp.y);
+    if (id > 0) point = garmentPosition(point, id, floorHeight);
+    else if (id < 0) {
+      vec4 live = garmentTexel(-1 - id);
+      point = live.xyz;
+      if (live.w > 0.) {
+        vec4 paint = garmentTexel(int(live.w)), surface = garmentTexel(int(live.w) + 1);
+        baseColor = paint.rgb;
+        light = paint.w;
+        material = surface.x;
+        patternUv = surface.yz;
+        floorHeight = surface.w;
+      }
+    }
+    point += dancerOffset;
+    normalPosition = avatarSurfaceMode >= 2 ? point : point - worldEye;
   }
   worldPosition = point;
   gl_Position = viewProjection * vec4(point, 1.0);

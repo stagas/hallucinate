@@ -26,6 +26,13 @@
         <svg viewBox="0 0 24 24"><path d="M3 8h4m4 0h10M3 16h10m4 0h4"/><circle cx="9" cy="8" r="2.3"/><circle cx="15" cy="16" r="2.3"/></svg>
       </button>
     </header>
+    <aside id="passes" class="surface" aria-label="Render passes" hidden>
+      <div>
+        <strong>Render passes</strong><output aria-label="Enabled passes"></output>
+        <button data-enable="true">All</button><button data-enable="false">None</button>
+        <button aria-label="Close render passes">×</button>
+      </div>
+    </aside>
     <div id="player-controls"></div>
     <div id="destination-controls"></div>
     <div id="bar">
@@ -114,6 +121,7 @@
     <label>Reduce flashing lights <input type="checkbox" id="reduced"></label>
     <label>Adaptive Economy <input type="checkbox" id="economy" title="Turn off for full device resolution"></label>
     <label>Show frame rate <input type="checkbox" id="counter"></label>
+    <label>Render passes · F2 <input type="checkbox" id="show-passes"></label>
     <footer>Music by <a href="https://hoer.live/" target="_blank" rel="noopener">HÖR Berlin</a> via YouTube</footer>
   </dialog>
   <div id="loading" role="status" aria-label="Joining Party"><canvas aria-hidden="true"></canvas></div>

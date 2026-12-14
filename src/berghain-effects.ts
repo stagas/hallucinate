@@ -1,12 +1,13 @@
-import { createClubBeamGeometry, createClubSmokeMap } from './berghain-effect-geometry.ts'
+import { passes } from './render-passes.ts'
+import { createClubBeamGeometry, createClubSmokeMap, outerRadiusX, outerRadiusZ } from './berghain-effect-geometry.ts'
 import { type BerghainHall, clubLights, clubScreen } from './berghain.ts'
-import type { CameraMatrix } from './camera-matrix.ts'
+import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import { packSmoke } from './geometry.ts'
 import sceneEffectsFragment from './glsl/effects.frag'
 import sceneEffectsVertex from './glsl/effects.vert'
 import { clamp, mix, smoothstep } from './math.ts'
 import { stageLamps } from './open-air-mesh.ts'
-import { stagePoint } from './open-air.ts'
+import { stageFrame } from './open-air.ts'
 import type { Vec3 } from './types.ts'
 import { setupVertexArray } from './vertex-array-setup.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
@@ -14,11 +15,56 @@ const effectTextureUnit = 1
 
 const laserRays = 21
 const beamInstanceSize = 12
+const [stageX, stageZ, stageCos, stageSin] = stageFrame
 const quad = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]
 
 function random(seed: number) {
   const value = Math.sin(seed * 127.1) * 43758.5453123
   return value - Math.floor(value)
+}
+
+// Write straight into the instance buffer. The pool extends beyond the cone
+// at its foot, so keep both shapes in the conservative visibility test.
+function writeBeam(
+  camera: CameraMatrix,
+  data: Float32Array,
+  count: number,
+  top: Vec3,
+  x: number,
+  y: number,
+  z: number,
+  start: number,
+  rx: number,
+  rz: number,
+  id: number,
+  glow: number,
+  fade: number
+) {
+  if (
+    !boundsInFrustum(
+      camera.frustum,
+      Math.min(top[0] - start, x - outerRadiusX * rx),
+      Math.min(top[1], y),
+      Math.min(top[2] - start, z - outerRadiusZ * rz),
+      Math.max(top[0] + start, x + outerRadiusX * rx),
+      Math.max(top[1], y + .025),
+      Math.max(top[2] + start, z + outerRadiusZ * rz)
+    )
+  ) return count
+  const i = count * beamInstanceSize
+  data[i] = top[0]
+  data[i + 1] = top[1]
+  data[i + 2] = top[2]
+  data[i + 3] = x
+  data[i + 4] = y
+  data[i + 5] = z
+  data[i + 6] = start
+  data[i + 7] = rx
+  data[i + 8] = rz
+  data[i + 9] = id
+  data[i + 10] = glow
+  data[i + 11] = fade
+  return count + 1
 }
 
 export function createBerghainEffects(gl: WebGL2RenderingContext) {
@@ -30,9 +76,9 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
   gl.bindVertexArray(beamArray)
   gl.bindBuffer(gl.ARRAY_BUFFER, beamBuffer)
   gl.bufferData(gl.ARRAY_BUFFER, geometry.data, gl.STATIC_DRAW)
-  for (const slot of [0, 1]) {
+  for (const [slot, offset] of [[0, 0], [1, 16], [5, 32]]) {
     gl.enableVertexAttribArray(slot)
-    gl.vertexAttribPointer(slot, 4, gl.FLOAT, false, 32, slot * 16)
+    gl.vertexAttribPointer(slot, 4, gl.FLOAT, false, 48, offset)
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer)
   for (const [slot, size, offset] of [[2, 3, 0], [3, 3, 12], [4, 3, 24], [6, 3, 36]]) {
@@ -51,6 +97,7 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
   let smokeCount = 0
   let lights: { x: number; z: number; top: Vec3 }[] = []
   let instances = new Float32Array(0)
+  const xs = new Float64Array(3), zs = new Float64Array(3)
 
   function setRoom(hall: BerghainHall) {
     room = hall
@@ -96,8 +143,10 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
     gl.uniform1f(beamFloor, 0)
     gl.bindVertexArray(beamArray)
     gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer)
-    gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, activeInstances * beamInstanceSize), gl.DYNAMIC_DRAW)
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, geometry.count, activeInstances)
+    if (activeInstances) {
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW, 0, activeInstances * beamInstanceSize)
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, geometry.count, activeInstances)
+    }
     gl.bindVertexArray(null)
     gl.depthMask(true)
     gl.disable(gl.BLEND)
@@ -109,14 +158,15 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
   function outdoor(camera: CameraMatrix, eye: Vec3, time: number, reduced: boolean) {
     let count = 0
     function beam(source: Vec3, u: number, y: number, v: number, radius: number, id: number, glow: number) {
-      const hit = stagePoint(u, y, v)
-      const dx = hit[0] - source[0], dy = y - source[1], dz = hit[2] - source[2]
+      if (id < 0 ? !passes.stageLasers : !passes.stageBeams) return
+      const hitX = stageX + stageCos * u + stageSin * v, hitZ = stageZ - stageSin * u + stageCos * v
+      const dx = hitX - source[0], dy = y - source[1], dz = hitZ - source[2]
       const x = eye[0] - source[0], ey = eye[1] - source[1], z = eye[2] - source[2]
       const t = clamp((x * dx + ey * dy + z * dz) / (dx * dx + dy * dy + dz * dz), 0, 1)
       const distance = (x - dx * t) ** 2 + (ey - dy * t) ** 2 + (z - dz * t) ** 2
       const fade = smoothstep(.55, 4, distance)
       if (!fade) return
-      outdoorBeams.set([...source, ...hit, id < 0 ? .028 : .15, radius, radius * 1.35, id, glow, fade], count++ * beamInstanceSize)
+      count = writeBeam(camera, outdoorBeams, count, source, hitX, y, hitZ, id < 0 ? .028 : .15, radius, radius * 1.35, id, glow, fade)
     }
     const sway = reduced ? 0 : Math.sin(time * .83)
     for (const { u, y, id, direction, source } of stageLamps) {
@@ -128,7 +178,7 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
         beam(source, u * 1.28 + shift * 6, 0, 16 + shift * 6, 1.1, id, .32)
       } else {
         beam(source, side * (reduced ? 12 : 7 + 9 * Math.sin(time * .94 + y * .29)), 0, 7 + y * 1.22, 1.25, id, .34)
-        if (!reduced && direction === 'fan') {
+        if (passes.stageLasers && !reduced && direction === 'fan') {
           const pulse = smoothstep(.05, .4, Math.sin(time * .93 + side * .4))
           if (pulse > 0) {
             for (let j = 0; j < fanSize; j++) {
@@ -139,6 +189,7 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
         }
       }
     }
+    if (!count) return
     begin(camera, eye, time, reduced)
     drawBeams(outdoorBeams, count, true)
   }
@@ -149,15 +200,18 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
     draw(hall: BerghainHall, camera: CameraMatrix, eye: Vec3, time: number, fixtures?: Float32Array) {
       if (room !== hall) setRoom(hall)
       begin(camera, eye, time, !fixtures)
-      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-      gl.uniform1i(mode, 1)
-      gl.uniform3fv(right, camera.right)
-      gl.uniform3fv(up, camera.up)
-      gl.bindVertexArray(smokeArray)
-      gl.drawArrays(gl.TRIANGLES, 0, smokeCount)
+      if (passes.smoke) {
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+        gl.uniform1i(mode, 1)
+        gl.uniform3fv(right, camera.right)
+        gl.uniform3fv(up, camera.up)
+        gl.bindVertexArray(smokeArray)
+        gl.drawArrays(gl.TRIANGLES, 0, smokeCount)
+      }
 
       let activeInstances = 0
-      for (const [index, light] of lights.entries()) {
+      for (let index = 0; passes.clubBeams && index < lights.length; index++) {
+        const light = lights[index]
         const offset = index * 3
         const level = fixtures?.[offset + 2] ?? 1
         if (level === 0) continue
@@ -169,10 +223,10 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
         const d2 = (eye[0] - mix(x, light.x, t)) ** 2 + (eye[2] - mix(z, light.z, t)) ** 2
         if (d2 < 1.5) continue
         const fade = smoothstep(1.5, 6, d2)
-        instances.set([...light.top, x, y, z, 0.105, 0.80, 0.98, index + 1, 0.25, level * fade], activeInstances++ * beamInstanceSize)
+        activeInstances = writeBeam(camera, instances, activeInstances, light.top, x, y, z, .105, .8, .98, index + 1, .25, level * fade)
       }
       const screen = clubScreen(hall)
-      for (let projectorIndex = 0; fixtures && projectorIndex < 2; projectorIndex++) {
+      for (let projectorIndex = 0; passes.clubLasers && fixtures && projectorIndex < 2; projectorIndex++) {
         const side = projectorIndex * 2 - 1
         const projectorTime = time + projectorIndex * 4.5
         // Seed each time slot so the bursts are independent of frame rate.
@@ -206,10 +260,14 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
           const across = 2 * ray / (laserRays - 1) - 1
           const angle = Math.PI * across + projectorTime * 0.8
           const star = 0.73 + 0.27 * Math.cos(5 * Math.PI * across)
-          const xs = [across, Math.cos(angle), Math.cos(angle) * star]
-          const zs = [0.24 * Math.sin(across * 3 + projectorTime * 2), Math.sin(angle), Math.sin(angle) * star]
-          const x = side * (centerX + hall.width * 0.36 * spread * mix(xs[shape], xs[nextShape], morph))
-          const z = centerZ + hall.depth * 0.135 * spread * mix(zs[shape], zs[nextShape], morph)
+          xs[0] = across
+          zs[0] = .24 * Math.sin(across * 3 + projectorTime * 2)
+          xs[1] = Math.cos(angle)
+          zs[1] = Math.sin(angle)
+          xs[2] = xs[1] * star
+          zs[2] = zs[1] * star
+          const x = side * (centerX + hall.width * .36 * spread * mix(xs[shape], xs[nextShape], morph))
+          const z = centerZ + hall.depth * .135 * spread * mix(zs[shape], zs[nextShape], morph)
           const dx = mix(x, x * .55 - side * 4, cross) - projector[0]
           const dz = mix(z, screen.z + 14 + (z - centerZ) * .32, cross) - projector[2]
           // The local hall is axis-aligned and the projector faces the rear wall.
@@ -220,10 +278,20 @@ export function createBerghainEffects(gl: WebGL2RenderingContext) {
           const floor = rise / slope
           // Put wall-bound tips behind the wall so the depth test clips the full beam.
           const end = Math.min(wall + 0.15 / Math.hypot(dx, dz), floor)
-          const hit = [projector[0] + dx * end, projector[1] + slope * end, projector[2] + dz * end]
-          instances.set(
-            [...projector, ...hit, radius * 0.25, radius, radius * 1.2, laserId, 0.62 * intensity, 1],
-            activeInstances++ * beamInstanceSize
+          activeInstances = writeBeam(
+            camera,
+            instances,
+            activeInstances,
+            projector,
+            projector[0] + dx * end,
+            projector[1] + slope * end,
+            projector[2] + dz * end,
+            radius * .25,
+            radius,
+            radius * 1.2,
+            laserId,
+            .62 * intensity,
+            1
           )
         }
       }

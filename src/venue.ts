@@ -15,6 +15,7 @@ import { loungeFloorAt, yardSolids } from './courtyard.ts'
 import { addBox, addDisc, addQuad, addTriangle } from './geometry.ts'
 import { islandDistanceSq, islandFloor, worldLimit } from './island.ts'
 import { stageFloorAt } from './open-air.ts'
+import { rockFloorAt } from './rock.ts'
 import type { Vec3, Vertex } from './types.ts'
 import { inWashroom, washroomSolids } from './washroom.ts'
 import { nearProp, roundProps } from './yard-obstacles.ts'
@@ -159,7 +160,7 @@ export function floorAt(x: number, z: number, radius = 0) {
   const terrain = islandFloor(x, z)
   if (terrain < 0) return terrain
   let top = stageFloorAt(x, z, radius)
-  if (z > 1) top = Math.max(top, loungeFloorAt(x, z, radius))
+  if (z > 1) top = Math.max(top, loungeFloorAt(x, z, radius), rockFloorAt(x, z))
   for (const solid of sceneSolids(x, z)) {
     if (Math.abs(x - solid.x) < solid.w + radius && Math.abs(z - solid.z) < solid.d + radius) top = Math.max(top, solid.top)
   }

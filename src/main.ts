@@ -1,3 +1,4 @@
+import { setupPassHud } from './render-passes.ts'
 import { createPlayer, partyDancers, spawnZ } from './actors.ts'
 import { createAdmin } from './admin.ts'
 import { createAvatarDesigner } from './avatar-designer.ts'
@@ -69,6 +70,7 @@ export async function start() {
   const pause = element<HTMLDialogElement>('pause')
   const reduced = element<HTMLInputElement>('reduced')
   const fps = element('fps'), counter = element<HTMLInputElement>('counter')
+  const fpsLabel = fps.appendChild(document.createTextNode(''))
   const portrait = element<HTMLCanvasElement>('portrait')
   const avatar = element<HTMLButtonElement>('avatar')
   const chatRoot = element('chat')
@@ -338,9 +340,7 @@ export async function start() {
   const savedMotion = localStorage.getItem('party-reduced')
   reduced.checked = savedMotion === null ? matchMedia('(prefers-reduced-motion: reduce)').matches : savedMotion === 'true'
   reduced.onchange = () => localStorage.setItem('party-reduced', String(reduced.checked))
-  counter.checked = new URLSearchParams(location.search).has('fps')
-  fps.hidden = !counter.checked
-  counter.onchange = () => fps.hidden = !counter.checked
+  const togglePassHud = setupPassHud(canvas, fps, counter)
   element('help').onclick = () => {
     controls.reset()
     settings.showModal()
@@ -387,6 +387,12 @@ export async function start() {
       return
     }
     if (pause.open) return
+    if (event.code === 'F2') {
+      event.preventDefault()
+      togglePassHud()
+      canvas.focus({ preventScroll: true })
+      return
+    }
     if (backtick) {
       event.preventDefault()
       controls.reset()
@@ -438,17 +444,9 @@ export async function start() {
     const w = innerWidth, h = innerHeight
     const ratio = renderRatio(economy.checked, designer.active ? 1 : scale)
     resizeCanvas(ratio)
-    const { width, height } = canvas
     staffTime += dt
     updateStaff(staff, staffTime)
     const action = controls.update(dt, dance)
-    if (!fps.hidden && stamp >= nextHudUpdate) {
-      nextHudUpdate = stamp + 100
-      const [x, , z] = player.position
-      const position = Math.round(x * 10) / 10 + ',' + Math.round(z * 10) / 10
-      const label = (frameRate || '–') + ' FPS · ' + width + '×' + height + ' · ' + position
-      if (fps.textContent !== label) fps.textContent = label
-    }
     savePosition(stamp)
     updatePrompt(action, controls.mobile.visible)
     network.update(stamp, dt)
@@ -498,6 +496,14 @@ export async function start() {
           && controls.stallDoors.sweep(eye, head, .01) === 1
       })
       overlay.paint(w, h, economy.checked ? Math.min(devicePixelRatio, 2) : devicePixelRatio)
+    }
+    // Finish viewport reads before changing the header's text metrics.
+    if (!fps.hidden && stamp >= nextHudUpdate) {
+      nextHudUpdate = stamp + 100
+      const [x, , z] = player.position
+      const position = Math.round(x * 10) / 10 + ',' + Math.round(z * 10) / 10
+      const label = (frameRate || '–') + ' FPS · ' + canvas.width + '×' + canvas.height + ' · ' + position
+      if (fpsLabel.data !== label) fpsLabel.data = label
     }
     animation = requestAnimationFrame(frame)
   }

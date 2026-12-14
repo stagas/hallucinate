@@ -3,6 +3,7 @@ import { buddha } from './buddha.ts'
 import { entranceLounge, kiosk, type Lounge, rugHalf, stageLounge, treeLounge } from './courtyard.ts'
 import { mix, smoothstep } from './math.ts'
 import { danceCenter, danceFan, deckFront, stageDistanceSq, stageLocal } from './open-air.ts'
+import { rock } from './rock.ts'
 import { anchors } from './tree-swing.ts'
 import { washroom } from './washroom.ts'
 import { bonfire } from './yard-obstacles.ts'
@@ -89,7 +90,7 @@ export function footpathMap(width: number, height: number, scale: number) {
   // The upper and lower trails skirt the tree roots, passing one swing each.
   const [far, near] = anchors
   const split: Knot = [14, 15, 1.55, .83], east: Knot = [30, 21.3, 1.45, .82]
-  path(bend, [7.6, 14.6, 1.65, .93], split, [near.x, near.z, 1.35, .76])
+  path(bend, [rock.x, rock.z - 2.45, 1.58, .93], split, [near.x, near.z, 1.35, .76])
   path(split, [20, 17.4, 1.45, .85], [25.7, 18.4, 1.4, .77], east,
     [bonfire.x - 5, bonfire.z, 1.3, .89], [bonfire.x - bonfire.paving, bonfire.z, 1.05, .86])
   path([20, 17.4, 1.3, .79], [22.1, 17, 1.18, .73], opening(treeLounge))

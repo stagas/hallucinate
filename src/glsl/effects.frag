@@ -7,11 +7,13 @@ uniform vec3 beamEye;
 in vec4 effectData;
 in vec3 effectVector;
 flat in vec4 effectFlat;
+flat in float planeDistance;
 out vec4 pixel;
 float smokeDensity(vec2 uv, float strobeId) {
   vec2 drift = vec2(strobeId * 0.173, time * 0.0018);
-  float cloud = texture(effectTexture, uv * vec2(1.0, 1.75) + drift).r;
-  float detail = texture(effectTexture, uv * vec2(2.7, 4.8) + drift * 0.37 + vec2(0.31, 0.17)).r;
+  // The smoke map has a single, linearly filtered level.
+  float cloud = textureLod(effectTexture, uv * vec2(1.0, 1.75) + drift, 0.).r;
+  float detail = textureLod(effectTexture, uv * vec2(2.7, 4.8) + drift * 0.37 + vec2(0.31, 0.17), 0.).r;
   float smoke = smoothstep(0.28, 0.74, cloud * 0.78 + detail * 0.22);
   float body = smoothstep(0.03, 0.18, uv.y) * (1.0 - smoothstep(0.94, 1.0, uv.y));
 
@@ -31,8 +33,8 @@ void berghainBeams() {
     if (laser) {
       density = 0.62 + 0.38 * smoke;
     } else {
-      vec3 beamNormal = normalize(cross(dFdx(beamWorldPosition), dFdy(beamWorldPosition)));
-      float incidence = abs(dot(beamNormal, normalize(beamEye - beamWorldPosition)));
+      vec3 eyeRay = beamEye - beamWorldPosition;
+      float incidence = planeDistance * inversesqrt(dot(eyeRay, eyeRay));
       density = smoke * smoothstep(0.0, 0.42, incidence);
     }
   }

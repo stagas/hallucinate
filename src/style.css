@@ -14,6 +14,7 @@
   --acid: #d3ff46;
   --city-viewport-height: 100dvh;
   --margin: clamp(16px,2vw,32px);
+  --tool-size: 43px;
   --edge: 1px solid #ffffff36;
   --foot: max(var(--margin), env(safe-area-inset-bottom));
   font: 15px/1.35 Inter, system-ui, sans-serif;
@@ -33,18 +34,19 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 #loading { display: grid; place-content: center; justify-items: center; gap: 20px; background: #000; z-index: 100; color: #bbb7ca }
 #loading canvas { position: absolute; inset: 0; width: 100%; height: 100% }
 #hud > header, #bar { position: absolute; left: max(var(--margin),env(safe-area-inset-left)); right: max(var(--margin),env(safe-area-inset-right)); display: flex; align-items: center; gap: 9px }
-#hud > header { top: max(var(--margin),env(safe-area-inset-top)) }
+/* Keep FPS and position updates inside the header. Mobile text can still paint below it. */
+#hud > header { top: max(var(--margin),env(safe-area-inset-top)); height: var(--tool-size); contain: size layout }
 .brand { display: flex; align-items: center; gap: .14em; color: var(--acid); font: italic 1000 2.45rem/.95 Arial,sans-serif; letter-spacing: -.08em; -webkit-text-stroke: .036em; transform: scaleX(1.05); transform-origin: left center }
 .brand img { height: .88em }
 .location { display: grid; border-left: 1px solid #fff5; margin-left: 18px; padding-left: 18px; line-height: 1.25; text-shadow: 0 1px 5px #000 }
 #online { color: #dddbe5; font-size: 12px; margin-top: 3px }
 #online::before,#chat-toggle i { content: ''; display: inline-block; vertical-align: 1px; border-radius: 100%; background: var(--acid); width: 7px; height: 7px; margin-right: 6px }
 #online.offline::before { background: #ffa062 }
-#fps { font: 12px monospace; margin-left: 10px }
+#fps { font: 12px monospace; margin-left: 10px; flex: 1; contain: layout; will-change: transform }
 #audio { margin-left: auto }
 #hud > header svg, #bar svg { fill: none; width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round }
 .tool, .surface, #settings, #admin { background: #0c0b15e6; border: var(--edge); border-radius: 13px; box-shadow: 0 4px 16px #0003 }
-.tool { width: 43px; height: 43px; display: grid; place-items: center; font-size: 24px; border-radius: 50% }
+.tool { width: var(--tool-size); height: var(--tool-size); display: grid; place-items: center; font-size: 24px; border-radius: 50% }
 #pause::backdrop { background: #05040e99 }
 #bar { --bar-height: 52px; --compact-width: 128px; bottom: var(--foot); height: var(--bar-height); font-weight: 650; font-size: 14px; letter-spacing: -.015em }
 #actions { display: flex; align-items: center; gap: 9px; margin-left: auto; max-width: calc(100% - var(--compact-width) - 9px) }
@@ -141,13 +143,12 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
   #media-controls #dance:hover { background: #e2ff87 }
 }
 @media (pointer:coarse),(max-width:760px) {
-  :root { --margin: 12px }
+  :root { --margin: 12px; --tool-size: 38px }
   #chat-toggle kbd,#fullscreen { display: none }
   #hud > header { gap: 6px }
   .brand { font-size: 1.72rem }
   .location { padding-left: 10px; margin-left: 9px }
   #online { font-size: 11px }
-  .tool { width: 38px; height: 38px }
   #hud > header svg, #bar svg { width: 19px; height: 19px }
   #bar { --bar-height: 44px; --compact-width: 90px }
   #chat { --portrait-size: 32px }
@@ -231,3 +232,22 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
 #profile-setup .tones input:checked + span svg { visibility: visible }
 #profile-setup button { background: var(--acid); color: #11121a; font-weight: 750; font-size: 16px; min-height: 50px }
 #profile-setup button:hover { background: #e2ff87 }
+
+#passes {
+  position: absolute; z-index: 4; pointer-events: auto; touch-action: pan-y;
+  top: calc(max(var(--margin),env(safe-area-inset-top)) + var(--tool-size) + 32px);
+  left: max(var(--margin),env(safe-area-inset-left)); width: min(306px, 94vw);
+  max-height: calc(100dvh - 180px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto; overscroll-behavior: contain; background: #0c0b15f5; font-size: 13px;
+}
+#passes > div { position: sticky; top: 0; display: flex; align-items: center; gap: 5px; background: #171622; padding: 9px 10px; border-bottom: var(--edge) }
+#passes output { flex: 1; color: var(--acid); font: 11px monospace; text-align: center }
+#passes button { font-size: 12px; padding: 4px 7px; background: #ffffff10; border-radius: 6px }
+#passes button:last-child { font-size: 19px; line-height: 16px }
+#passes fieldset { display: grid; grid-template-columns: 1fr 1fr; margin: 10px; gap: 2px 6px }
+#passes legend { color: #b7b4c8; font: bold 10px/2 system-ui; letter-spacing: .12em; text-transform: uppercase }
+#passes label { display: flex; align-items: center; gap: 8px; padding: 5px; cursor: pointer; border-radius: 5px }
+#passes label:has(:not(:checked)) { color: #a4a0b7 }
+#passes label:hover, #passes button:hover { background: #ffffff18 }
+#passes input { width: 15px; height: 15px; accent-color: var(--acid); cursor: pointer }
+@media (pointer:coarse) { #passes label { min-height: 36px } }

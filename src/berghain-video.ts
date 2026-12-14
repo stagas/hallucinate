@@ -1,10 +1,12 @@
+import { passes } from './render-passes.ts'
 import { setProjectedVideoInput } from './camera-input.ts'
 import { berghainPlaybackRoute, type PlaybackSchedule, type StagePlayback } from './club-playback.ts'
 import { createHudMusicButton } from './dom-elements.ts'
 import type { Point, Vec3 } from './types.ts'
 import { indoors } from './venue.ts'
 
-export const videoScreenClass = 'pointer-events-none fixed top-0 left-0 z-0 h-[360px] w-[640px] origin-top-left overflow-hidden bg-black'
+export const videoScreenClass =
+  'pointer-events-none fixed top-0 left-0 z-0 h-[360px] w-[640px] origin-top-left overflow-hidden bg-black will-change-transform'
 export const hiddenVideoClip = 'inset(100%)'
 
 export function clipVideoScreen(top: number[], right: number[], bottom: number[]) {
@@ -46,20 +48,34 @@ function videoColumn(x: number, y: number, w: number, left: number, top: number,
   return `${x * width / 2 + w * (left + width / 2)},${-y * height / 2 + w * (top + height / 2)},0,${w}`
 }
 
+function insideViewport(p: number[]) {
+  return Math.abs(p[0]) < p[3] && Math.abs(p[1]) < p[3]
+}
+
 export function projectVideoScreen(matrix: Float32Array, corners: [Vec3, Vec3, Vec3, Vec3], readRect: () => DOMRectReadOnly) {
   const top = videoCorner(matrix, corners[3]), right = videoCorner(matrix, corners[2]), bottom = videoCorner(matrix, corners[0])
-  const visible = clipVideoScreen(top, right, bottom)
-  if (!visible.length) return
+  // The viewport already clips the four screen edges. Updating a CSS polygon
+  // for those edges repaints the iframe as the camera moves. Only depth
+  // clipping needs a mask, since the CSS projection discards clip-space Z.
+  const mask = Math.abs(top[2]) > top[3] || Math.abs(right[2]) > right[3] || Math.abs(bottom[2]) > bottom[3]
+    || Math.abs(right[2] + bottom[2] - top[2]) > right[3] + bottom[3] - top[3]
+  let clip = ''
+  if (mask || !(insideViewport(top) || insideViewport(right) || insideViewport(bottom))) {
+    const visible = clipVideoScreen(top, right, bottom)
+    if (!visible.length) return
+    if (mask) {
+      clip = 'polygon('
+      for (let i = 0; i < visible.length; i++) {
+        const [u, v] = visible[i]
+        clip += `${i ? ',' : ''}${u * 100}% ${v * 100}%`
+      }
+      clip += ')'
+    }
+  }
   const { left, top: offsetTop, width, height } = readRect()
   const x = videoColumn((right[0] - top[0]) / 640, (right[1] - top[1]) / 640, (right[3] - top[3]) / 640, left, offsetTop, width, height)
   const y = videoColumn((bottom[0] - top[0]) / 360, (bottom[1] - top[1]) / 360, (bottom[3] - top[3]) / 360, left, offsetTop, width, height)
   const origin = videoColumn(top[0], top[1], top[3], left, offsetTop, width, height)
-  let clip = 'polygon('
-  for (let i = 0; i < visible.length; i++) {
-    const [u, v] = visible[i]
-    clip += `${i ? ',' : ''}${u * 100}% ${v * 100}%`
-  }
-  clip += ')'
   const transform = `matrix3d(${x},${y},0,0,1,0,${origin})`
   return { clip, transform }
 }
@@ -195,24 +211,34 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     })
   }
 
+  // Both screens use the same fixed canvas. Keep fractional CSS pixels on
+  // zoomed displays, without forcing a layout after each HUD change.
+  let canvasRect: DOMRectReadOnly | undefined
+  const readCanvasRect = () => canvasRect ??= canvas.getBoundingClientRect()
+  function invalidateRect() {
+    canvasRect = undefined
+  }
+  const resize = new ResizeObserver(invalidateRect)
+  resize.observe(canvas)
+  window.addEventListener('resize', invalidateRect, { signal: lifetime })
+  lifetime.addEventListener('abort', () => resize.disconnect(), { once: true })
+
   function createStage(outdoor: boolean) {
     const wall = document.createElement('div')
     wall.id = outdoor ? 'open-air-video-wall' : 'berghain-video-wall'
     wall.className = videoScreenClass
     let projected = false
-    let lastClip = '',
-      lastTransform = ''
+    const lastMatrix = new Float32Array(16)
+    let lastClip = hiddenVideoClip, lastTransform = ''
     // Keep the iframe mounted and laid out while the screen is out of view.
     const hide = () => {
       if (!projected) return
       projected = false
-      lastClip = ''
-      wall.style.clipPath = hiddenVideoClip
+      wall.style.clipPath = lastClip = hiddenVideoClip
       setProjectedVideoInput(canvas, wall, false)
     }
     wall.style.clipPath = hiddenVideoClip
     const mount = document.createElement('div')
-    const readCanvasRect = () => canvas.getBoundingClientRect()
     wall.append(mount)
     canvas.before(wall)
     let player: Player | undefined, ready = false, loading = false
@@ -247,7 +273,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       wall.className = show
         ? 'fixed top-1/2 left-1/2 z-60 aspect-video w-[min(36rem,92dvw,100dvh)] -translate-x-1/2 -translate-y-1/2 overflow-hidden bg-black'
         : videoScreenClass
-      wall.style.clipPath = show ? '' : hiddenVideoClip
+      wall.style.clipPath = lastClip = show ? '' : hiddenVideoClip
       wall.style.transform = lastTransform = ''
     }
 
@@ -428,6 +454,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     }
 
     function playOnInput(event: Event) {
+      if (!waitForInput && (!blocked || inputRetry || nativePlay)) return
       if (!active() || !event.isTrusted || muted || event.composedPath().includes(button)) return
       // Both embeds warm up muted. Use the profile gesture directly if playback
       // is ready, or let the playing event enable sound after a slower load.
@@ -439,13 +466,6 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       sync('sound')
       text()
     }
-
-    // iOS Safari recognizes touchend as a media gesture. Let it handle touch before marking the retry.
-    window.addEventListener('touchend', playOnInput, { capture: true, signal: lifetime })
-    window.addEventListener('pointerup', event => {
-      if (event.pointerType !== 'touch') playOnInput(event)
-    }, { capture: true, signal: lifetime })
-    window.addEventListener('keydown', playOnInput, { capture: true, signal: lifetime })
 
     function toggleMusic() {
       if (unavailable) {
@@ -492,6 +512,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
         if (!suspended) hide()
       },
       warm: () => sync(),
+      playOnInput,
       resume() {
         sync('resume')
         text()
@@ -506,9 +527,18 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
         }
       },
       project(matrix: Float32Array, corners: [Vec3, Vec3, Vec3, Vec3]) {
-        if (!playing) {
+        // Keep playback and the screen aperture unchanged while profiling
+        // the cost of projecting the iframe. Avoid enabling the fallback shader.
+        if (!playing || !passes.video) {
           hide()
-          return false
+          return playing
+        }
+        // A stage's screen corners are fixed. Playback continues independently
+        // of the camera, so an unchanged view needs no new CSS matrix.
+        if (projected && canvasRect) {
+          let i = 0
+          while (i < 16 && lastMatrix[i] === matrix[i]) i++
+          if (i === 16) return true
         }
         const projection = projectVideoScreen(matrix, corners, readCanvasRect)
         if (!projection) {
@@ -516,6 +546,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
           return false
         }
         const { clip, transform } = projection
+        lastMatrix.set(matrix)
         if (clip !== lastClip) wall.style.clipPath = lastClip = clip
         if (transform !== lastTransform) wall.style.transform = lastTransform = transform
         if (!projected) {
@@ -537,6 +568,13 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
 
   const club = createStage(false), yard = createStage(true)
   let current = club
+  // Route the gesture only to the active player. Safari needs touchend.
+  const playOnInput = (event: Event) => current.playOnInput(event)
+  window.addEventListener('touchend', playOnInput, { capture: true, signal: lifetime })
+  window.addEventListener('pointerup', event => {
+    if (event.pointerType !== 'touch') playOnInput(event)
+  }, { capture: true, signal: lifetime })
+  window.addEventListener('keydown', playOnInput, { capture: true, signal: lifetime })
   refresh()
   return {
     refresh,
@@ -587,6 +625,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       current.hide()
     },
     close() {
+      resize.disconnect()
       clearTimeout(timer)
       request?.abort()
       club.close()

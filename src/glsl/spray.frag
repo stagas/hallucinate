@@ -21,11 +21,11 @@ void main() {
     float a = lens(p - vec2(.52, .23), .39);
     float b = lens(p + vec2(.42, .38), .36);
     float c = lens(p - vec2(-.26, .63), .24);
-    float h = max(max(cap, a), max(b, c));
+    float beads = max(max(a, b), c);
+    float h = max(cap, beads);
     if (h < 0.) discard;
     float light = clamp(.36 + .58 * sqrt(h) + .4 * p.y - .16 * uv.x, 0., 1.);
     vec3 pearl = mix(vec3(.42, .48, .73), vec3(.94, .98, 1.), light);
-    float beads = max(max(a, b), c);
     pearl += .085 * smoothstep(.0, .08, beads) + .04 * seed;
     color = vec4(pearl, 1.);
   } else {

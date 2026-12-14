@@ -1,3 +1,4 @@
+import { passes } from './render-passes.ts'
 import type { CameraMatrix } from './camera-matrix.ts'
 import fragment from './glsl/spray.frag'
 import vertex from './glsl/spray.vert'
@@ -43,11 +44,11 @@ export function createSprayRenderer(gl: WebGL2RenderingContext) {
     gl.uniformMatrix4fv(vp, false, camera.viewProjection)
     gl.uniform2f(projection, camera.focalLength * gl.drawingBufferHeight / gl.drawingBufferWidth, camera.focalLength)
     gl.uniform1f(clock, sprays.time)
-    if (sprays.foam.end) {
+    if (passes.foam && sprays.foam.end) {
       gl.uniform1i(foam, 1)
       drawFoam(sprays.foam)
     }
-    if (sprays.bubbles.end) {
+    if (passes.bubbles && sprays.bubbles.end) {
       gl.uniform1i(foam, 0)
       gl.enable(gl.BLEND)
       gl.depthMask(false)

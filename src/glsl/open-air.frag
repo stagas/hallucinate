@@ -24,8 +24,7 @@ void main() {
     pixel = vec4(light, .7 * exp(-6. * r) * (1.-smoothstep(.72, 1., r)));
     return;
   }
-  vec3 n = normalize(cross(dFdx(p),dFdy(p)));
-  vec3 color = tint * (.52 + .41 * max(n.y,0.) + .27 * abs(n.x));
+  vec3 color;
   if (kind == 3) {
     color = .09 + 1.4 * light;
   } else if (kind == 4) {
@@ -38,6 +37,8 @@ void main() {
     float pulse = steady ? .65 : .64 + .36 * sin(p.y * 1.6 - time * 3. + p.x);
     color = .04 + light * pulse * (1.4 - .54 * step(.84,fract(p.y * 4.)));
   } else {
+    vec3 n = normalize(cross(dFdx(p),dFdy(p)));
+    color = tint * (.52 + .41 * max(n.y,0.) + .27 * abs(n.x));
     color += vec3(.025,.02,.055) + vec3(.07,.012,.06) * max(0., n.y);
   }
   pixel = vec4(color,1.);

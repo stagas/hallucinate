@@ -104,8 +104,13 @@ void main() {
   vec2 p = world.xz;
   vec2 dx = dFdx(p), dy = dFdy(p);
   float r = length(p - vec2(0.,island.x));
+  if (r < island.y - 5.) {
+    pixel = vec4(lawn(p,dx,dy),1.);
+    return;
+  }
   vec3 view = world - eye;
   float d = length(view);
-  vec3 color = r < island.y - 5. ? lawn(p,dx,dy) : coast(p,r,view/d,d,dx,dy);
-  pixel = vec4(color,1.);
+  vec3 ray = view / d;
+  // The coast shader's final blend is entirely horizon at this distance.
+  pixel = vec4(d >= 490. && r > island.z + 1. ? seaHorizon(ray) : coast(p,r,ray,d,dx,dy),1.);
 }

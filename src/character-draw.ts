@@ -311,6 +311,8 @@ function addRenderedCharacter(
   spray?: SprayPose
 ) {
   const style = player.resolvedStyle ?? resolvePlayerStyle(player.style)
+  // Age scaling still adjusts interleaved vertices after fitting.
+  target.packGarmentPose = !!(target.garmentColorBudget || player.crowdDancer) && style.age.size === 1
   const jewelry = player.style.accessoryIndex & jewelryMask
   const handsFixed = !!player.seated || style.age.stroller
   const garments = options.garments.begin(target, options.previewItem ? undefined : style)
@@ -2011,9 +2013,9 @@ type BuildOptions = {
   previewItem?: CharacterPreviewItem
 }
 
-export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dances: (Int16Array | undefined)[]) {
-  const live = createDancerBatch()
-  const { vertices, boxes, hair } = live
+export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dances: (Int16Array | undefined)[], gpuGarments = false) {
+  const game = createDancerBatch(gpuGarments)
+  const preview = createDancerBatch()
   const garments = new GarmentPoseBatch()
   const crowdBatches = new Map<number, ReturnType<typeof createDancerClip>>()
   const activeBatches: DancerBatch[] = []
@@ -2046,6 +2048,9 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
       previewItem,
       crowdDanceFallback: dances[1]
     }
+    // Thumbnail fitting reads actual vertex positions on the CPU.
+    const live = studio ? preview : game
+    const { vertices, boxes, hair } = live
     live.begin()
 
     function atStage(actor: CharacterInput) {
@@ -2098,7 +2103,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
         // Identical clips at the two stages advance on different song clocks.
         const key = atStage(actor) ? -actor.idleClipIndex : actor.idleClipIndex
         let batch = crowdBatches.get(key)
-        if (!batch) crowdBatches.set(key, batch = createDancerClip())
+        if (!batch) crowdBatches.set(key, batch = createDancerClip(gpuGarments))
         batch.actors.push(actor)
         continue
       }

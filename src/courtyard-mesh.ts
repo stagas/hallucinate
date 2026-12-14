@@ -16,6 +16,7 @@ import {
 } from './courtyard.ts'
 import { addBox, addQuad, addTriangle } from './geometry.ts'
 import { add, cross, normalize, scale, subtract } from './math.ts'
+import { rock, rockSides, rockTop } from './rock.ts'
 import type { Vec3, Vertex } from './types.ts'
 import { buildWashroom } from './washroom-mesh.ts'
 import { washroom } from './washroom.ts'
@@ -400,6 +401,9 @@ export function buildCourtyard() {
       loungeBatch(lounge, 'far')
     } else loungeBatch(lounge)
   }
+  const stone = builder()
+  for (const [a, b, c] of [...rockSides, ...rockTop]) addTriangle(stone.mesh, a, b, c, [.23, .24, .28], 0, 26)
+  batch(stone, [rock.x, 0, rock.z], 2, [1, 0])
   const shell = builder(), details = builder()
   buildWashroom(shell, details, plant)
   const center: Vec3 = [washroom.x, washroom.floor, washroom.z]
