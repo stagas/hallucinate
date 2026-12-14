@@ -1,14 +1,15 @@
 import { characterSoleHeight } from './character-data.ts'
-import { tree } from './tree-site.ts'
+import { rotateTree, tree } from './tree-site.ts'
 import type { Player, Vec3 } from './types.ts'
 
 // Between the third and fourth joints on the low branch growing towards -Z.
 // The axle runs along the branch, facing the rider out towards the stage.
 const pivot = 5.84
+const [dx, dz] = rotateTree(-.05, -5.71)
 export const swing = {
-  x: tree.x - .05,
-  z: tree.z - 5.71,
-  turn: Math.atan2(1.72, .30),
+  x: tree.x + dx,
+  z: tree.z + dz,
+  turn: tree.yaw + Math.atan2(1.72, .30),
   pivot,
   length: pivot - .65,
   halfWidth: .365

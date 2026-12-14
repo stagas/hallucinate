@@ -109,6 +109,7 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall) { visibility:
 }
 @media (orientation:portrait) {
   #prompt[data-riding] { bottom: 21% }
+  #prompt[data-seated] { top: max(14%, 72px); bottom: auto }
 }
 @media (pointer:coarse) and (max-height:510px) {
   #player-controls:has(> #mobile-joystick:not([hidden])) { left: 6px }

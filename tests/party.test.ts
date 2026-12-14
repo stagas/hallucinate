@@ -115,6 +115,8 @@ test('peers receive joins, changed outfits, motion, jump, seating, chat and depa
     expect(moved.style).toBeUndefined()
     b.socket.send(encodeClientMotion({ ...motion, seatedPose: 'chair' }))
     expect(decodeServerMotion(await a.take(S_MOTION)).seatedPose).toBe('chair')
+    b.socket.send(encodeClientMotion({ ...motion, seatedPose: 'bench' }))
+    expect(decodeServerMotion(await a.take(S_MOTION)).seatedPose).toBe('bench')
     b.socket.send(encodeClientChat(C_CHAT, '  Hey 🪩  '))
     for (const peer of [a, b]) {
       expect(decodeChatMessage(await peer.take(S_CHAT))).toEqual({ id: b.state.selfId, nickname: 'Bee', text: 'Hey 🪩' })
@@ -276,8 +278,8 @@ test('dancers entering view replace the previous meshes even within the same dan
   expect(batch.begin()).toBeTrue()
 })
 
-test('both staffed bars offer the same 24 drinks from nearby shelf hits', () => {
-  expect(staffForBars()).toHaveLength(2)
+test('both indoor bars offer the same 24 drinks from nearby shelf hits', () => {
+  expect(staffForBars()).toHaveLength(3)
   expect(barTiles).toHaveLength(48)
   for (const [i, tile] of barTiles.entries()) {
     const eye: [number, number, number] = [tile.x, tile.y, tileZ - 6]

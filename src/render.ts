@@ -12,6 +12,8 @@ import { createCharacterDances } from './character-dances.ts'
 import { type CharacterInput, type CharacterPreviewItem, createPartyDraw } from './character-draw.ts'
 import { drawCharacterBoxes, drawCharacterHair, uploadFloatBuffer } from './character-gpu.ts'
 import { createHairRenderMesh, updateHairInstances } from './character-hair.ts'
+import { createCourtyard } from './courtyard-render.ts'
+import { kiosk } from './courtyard.ts'
 import { createDancerBuffer, type DancerBatch } from './dancer-batch.ts'
 import { createExterior } from './exterior.ts'
 import bodyVertex from './glsl/avatar-surface.vert'
@@ -70,6 +72,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   gl.bindTexture(gl.TEXTURE_2D, menu)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, menuArtwork(drinks, 6, 4))
   gl.generateMipmap(gl.TEXTURE_2D)
+  const courtyard = createCourtyard(gl, menu, effects.texture, signal)
   const roomArray = gl.createVertexArray()
   setupVertexArray({ gl, array: roomArray, buffer: gl.createBuffer(), data: interior, stride: 44, usage: gl.STATIC_DRAW })
   const stage = pass(stageVertex, stageFragment)
@@ -78,7 +81,10 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   for (const shader of [stage, body, hairPass]) {
     gl.useProgram(shader.program)
     gl.uniform4f(shader.uniform('stageFrame'), ...stageFrame)
-    if (shader !== stage) treeUniforms(gl, shader.program)
+    if (shader !== stage) {
+      treeUniforms(gl, shader.program)
+      gl.uniform2f(shader.uniform('kioskCenter'), kiosk.x + kiosk.depth / 2, kiosk.z)
+    }
   }
   gl.useProgram(stage.program)
   gl.uniform3f(stage.uniform('screen'), openAirScreen.half, openAirScreen.bottom, openAirScreen.top)
@@ -98,7 +104,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   gl.uniform4f(room.uniform('mirror'), ...mirrorCenter, clubMirrorRadius)
   const mode = body.uniform('avatarSurfaceMode')
   const visible: Player[] = [], activeHair: HairRenderMesh[] = []
-  const [{ rig }, { meshes }, drawTree] = await Promise.all([assets, hair, tree, artwork.ready, first])
+  const [{ rig }, { meshes }, drawTree, drawYard] = await Promise.all([assets, hair, tree, courtyard, artwork.ready, first])
   const hairGpu = meshes.map(mesh => createHairRenderMesh(gl, mesh))
   const draw = createPartyDraw(rig, meshes, dances.clips)
   const dancerBuffers = new Map<DancerBatch, ReturnType<typeof createDancerBuffer>>()
@@ -194,7 +200,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
         if (throughDoor || indoors(actor.position[0], actor.position[2]) !== outside) include(actor)
       }
       for (const actor of crowd) {
-        if (indoors(actor.position[0], actor.position[2]) ? showRoom : showStage) include(actor)
+        if (indoors(actor.position[0], actor.position[2]) ? showRoom : outside || throughDoor) include(actor)
       }
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.enable(gl.DEPTH_TEST)
@@ -203,6 +209,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       if (outside || throughDoor) {
         exterior(camera, eye, time, outside, songTime, lights)
         drawTree(camera, swingAngle)
+        drawYard(camera, eye, stageTime, reduced)
       }
       if (showStage) {
         stage.use(matrix, stageTime, eye)

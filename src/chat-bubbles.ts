@@ -176,7 +176,8 @@ export function createChatBubbles(overlay: WorldOverlay) {
     // A rider's head follows a shorter arc than the plank.
     const lift = avatar.seatPose === 'swing' ? 1.16 * characterAges[age].size / swing.length : 0
     const x = px + (swing.x - px) * lift, z = pz + (swing.z - pz) * lift
-    const y = py + (lift ? (swing.pivot - py) * lift : headOffsets[age])
+    const offset = avatar.seatPose === 'bench' || avatar.seatPose === 'chair' ? 1.22 * characterAges[age].size : headOffsets[age]
+    const y = py + (lift ? (swing.pivot - py) * lift : offset)
     const projection = bubble.projection
     if (
       projection.epoch !== projectionEpoch || projection.x !== x || projection.y !== y || projection.z !== z || projection.keepInView !== keepInView

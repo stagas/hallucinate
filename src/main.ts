@@ -14,6 +14,7 @@ import { sweepBuilding } from './entrance-camera.ts'
 import { connect } from './multiplayer.ts'
 import { openAirScreen, stageLocal } from './open-air.ts'
 import { profileAvatarKey } from './profile-storage.ts'
+import { adaptiveEconomy, renderRatio, saveEconomy } from './render-quality.ts'
 import { createRenderer } from './render.ts'
 import { restorePosition, trackPosition } from './saved-position.ts'
 import { indoors, screen } from './venue.ts'
@@ -218,7 +219,13 @@ export async function start() {
   }, { signal, capture: true })
 
   let last = 0, sampled = 0, frames = 0, scale = 1, smoothFrames = 0
-  const native = new URLSearchParams(location.search).has('native')
+  const economy = element<HTMLInputElement>('economy')
+  economy.checked = adaptiveEconomy()
+  economy.onchange = () => {
+    scale = 1
+    sampled = frames = smoothFrames = 0
+    saveEconomy(economy.checked)
+  }
   function frame(stamp: number) {
     if (signal.aborted) return
     const dt = Math.min(.05, (stamp - last) / 1000)
@@ -227,7 +234,7 @@ export async function start() {
     if (stamp - sampled >= 1200) {
       const rate = frames * 1000 / (stamp - sampled)
       fps.textContent = Math.round(rate) + ' FPS · ' + canvas.width + '×' + canvas.height
-      if (!native && !designer.active && !document.hidden) {
+      if (economy.checked && !designer.active && !document.hidden) {
         smoothFrames = rate > 57 ? smoothFrames + 1 : 0
         if (rate < 49) scale = Math.max(.65, scale - .1)
         if (smoothFrames >= 5) {
@@ -240,7 +247,7 @@ export async function start() {
     }
     frames++
     const w = innerWidth, h = innerHeight
-    const ratio = Math.min(devicePixelRatio, Math.sqrt(1366 * 768 / (w * h))) * (designer.active ? 1 : scale)
+    const ratio = renderRatio(economy.checked, designer.active ? 1 : scale)
     const width = Math.round(w * ratio), height = Math.round(h * ratio)
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width
@@ -253,6 +260,7 @@ export async function start() {
     if (action && prompt.textContent !== action) {
       prompt.textContent = action
       prompt.toggleAttribute('data-riding', player.seatPose === 'swing')
+      prompt.toggleAttribute('data-seated', player.position[2] > 0 && !!player.seated && player.seatPose !== 'swing')
     }
     network.update(stamp, dt)
     const opening = controls.hinges.opening(hall)
@@ -293,7 +301,7 @@ export async function start() {
         const head: [number, number, number] = [x, y + 1.6, z]
         return sweepBuilding(eye, head, 0) === 1 && controls.hinges.sweepLeaves(eye, head, .01) === 1
       })
-      overlay.paint(w, h, Math.min(devicePixelRatio, 2))
+      overlay.paint(w, h, economy.checked ? Math.min(devicePixelRatio, 2) : devicePixelRatio)
     }
     requestAnimationFrame(frame)
   }

@@ -2,9 +2,11 @@
 
 Party is a multiplayer WebGL2 club based on Outlaw Berlin. The main hall has 144 dancers and two staffed bars. Push through the double doors between the bars and follow the lights across the open space to the second stage, where 88 more avatars dance. Nudges are shared with everyone. Only connected players count as online and participate in global chat.
 
+The timber pavilion across from the doors has a dance floor, a staffed counter with six stools and two sofa lounges. Eleven more seating groups surround the courtyard. Approach a cushion from the front and press E or tap × to sit or stand. The couches use the CityVibe bench poses. Click or tap a drink on the shelves to post it in chat.
+
 ## Move the outdoor stage
 
-Edit `openAirPlacement` at the top of [src/open-air.ts](src/open-air.ts). The default screen center is at `x: 42, z: 53`, in front of the building and to your left as you walk out. Positive Z points out of the entrance. The audience faces the screen, and `yawDegrees` points from the screen toward the audience. A heading of 0 points along +Z and 90 points along +X. The default of 218 faces the stage toward the club.
+Edit `openAirPlacement` at the top of [src/open-air.ts](src/open-air.ts). The default screen center is at `x: -5, z: 54`, parallel to the club facade and facing the entrance. Positive Z points out of the entrance. The audience faces the screen, and `yawDegrees` points from the screen toward the audience. A heading of 0 points along +Z and 90 points along +X. The default of 180 faces the stage toward the club.
 
 The deck, stairs, speaker stacks, lights, screen projection, dancers, collisions and sound move together. Rebuild and restart both the client and server after changing placement.
 
@@ -29,7 +31,7 @@ For a production build run `bun run build` then `bun start`. Bun serves the enti
 | Walk to a point | Click the floor | Tap the floor |
 | Orbit and zoom | Drag and scroll | Drag and pinch |
 | Jump | Space or B | Triangle |
-| Next dance, sit or stand at a stool or the tree swing | E | Cross |
+| Next dance, sit or stand at a stool, sofa or the tree swing | E | Cross |
 | Previous, toggle or next dance | Bottom controls | Bottom controls |
 | Avatar and nickname | P or portrait | Portrait |
 | Order at a bar | Click a shelf emoji | Tap a shelf emoji |
@@ -50,7 +52,7 @@ Movement uses Berlin's versioned binary WebSocket packets, a join snapshot, chan
 * `bun run test:browser` builds and launches a temporary production server and installed Google Chrome. It uses a desktop and a touch-emulated phone. The default run blocks the external YouTube script so it can also test the failure path.
 * `bun run bench` adds two 360-frame samples on a single 1366×768 desktop after the second client leaves. Use `STAGE=open-air` to run the browser checks or benchmark at the outdoor stage. Set GUESTS=24 to simulate 24 dancing WebSocket guests and LIVE_MUSIC=1 to allow YouTube requests. The output includes whether the video wall was visible at the end of each sample. Set SHOTS to an existing directory for screenshots.
 
-Use `?fps` to see frame rate and internal resolution. The normal mode caps the framebuffer at about 1.05 million pixels, reduces resolution under sustained load down to 65% of that starting scale, and recovers when there is headroom. `?fps&native` disables dynamic scaling for comparisons. The renderer uses full-detail avatars at every distance, instanced body parts and indexed crowd meshes shared between dance samples. Closed doors let the renderer skip drawing the indoor crowd and beams when the camera is outside. The windows use the same fixture data and song clock, even beyond earshot.
+Use `?fps` to see frame rate and internal resolution. Adaptive Economy is enabled by default and saved in this browser. Turn it off in Settings for full device resolution. When enabled it caps the framebuffer at about 1.05 million pixels, reduces resolution under sustained load down to 65% of that starting scale, and recovers when there is headroom. `?fps&native` starts at full resolution for comparisons. The renderer uses full-detail avatars at every distance, instanced body parts and indexed crowd meshes shared between dance samples. Closed doors let the renderer skip drawing the indoor crowd and beams when the camera is outside. The windows use the same fixture data and song clock, even beyond earshot.
 
 ## Deploy on Linux
 

@@ -115,8 +115,8 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
     if (packet.seatedPose === 'swing') swing.receive(peer, x, y, z)
     else {
       swing.release(peer)
-      peer.seated = packet.seatedPose === 'chair'
-      peer.seatPose = peer.seated ? 'chair' : undefined
+      peer.seatPose = packet.seatedPose === 'chair' || packet.seatedPose === 'bench' ? packet.seatedPose : undefined
+      peer.seated = !!peer.seatPose
     }
     peer.idleClipIndex = packet.idleClipIndex
   }

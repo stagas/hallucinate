@@ -1,4 +1,5 @@
 import { characterSoleHeight } from './character-data.ts'
+import { yardSeats } from './courtyard.ts'
 import { besideSwing } from './tree-swing.ts'
 import type { Player } from './types.ts'
 import { floorAt, seats, walkable } from './venue.ts'
@@ -9,14 +10,15 @@ export function restorePosition(player: Player) {
   try {
     const { x, z, turn, seated } = JSON.parse(localStorage.getItem(key) ?? '{}')
     if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(turn) || !walkable(x, z)) return false
-    const seat = seated === true && seats.find(s => s[0] === x && s[2] === z)
+    const outdoor = seated === true && z > 0 ? yardSeats.find(s => s.position[0] === x && s.position[2] === z) : undefined
+    const seat = outdoor?.position ?? (seated === true && seats.find(s => s[0] === x && s[2] === z))
     player.position[0] = x
     player.position[1] = seat ? seat[1] : floorAt(x, z, .19) + characterSoleHeight
     player.position[2] = z
-    player.turn = turn
+    player.turn = outdoor?.turn ?? turn
     if (seat) {
       player.seated = true
-      player.seatPose = 'chair'
+      player.seatPose = outdoor?.stool === false ? 'bench' : 'chair'
     }
     return true
   } catch {

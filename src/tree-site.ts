@@ -1,7 +1,11 @@
 import type { Point, Vec3 } from './types.ts'
 
-// The right side as you leave the club.
-export const tree = { x: -23, z: 31, radius: 1.72 }
+// Rotate the low branch so its rider faces the center of the screen.
+export const tree = { x: 22, z: 32, yaw: -2.447172, radius: 1.72 }
+export const treeCos = Math.cos(tree.yaw), treeSin = Math.sin(tree.yaw)
+export function rotateTree(x: number, z: number): Point {
+  return [treeCos * x + treeSin * z, treeCos * z - treeSin * x]
+}
 export const uplights: Point[] = [[-3.8, -2.8], [3.8, 2.8], [2.65, -3.6], [-2.65, 3.6]]
 
 export function atTrunk(x: number, z: number, pad = 0) {

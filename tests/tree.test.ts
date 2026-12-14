@@ -4,16 +4,18 @@ import { characterSoleHeight } from '../src/character-data.ts'
 import { streetLooks } from '../src/character-style.ts'
 import { sweepBuilding } from '../src/entrance-camera.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
+import { openAirPlacement } from '../src/open-air.ts'
 import { growTree } from '../src/tree-geometry.ts'
-import { tree } from '../src/tree-site.ts'
+import { rotateTree, tree, uplights } from '../src/tree-site.ts'
 import { besideSwing, createTreeSwing, onSwingArc, swing, swingPosition } from '../src/tree-swing.ts'
 import type { Vec3 } from '../src/types.ts'
 import { walkable } from '../src/venue.ts'
 
-test('the tree stands on the right when walking out, blocking movement and camera rays through its trunk', () => {
+test('the tree stands on the left when walking out, blocking movement and camera rays through its trunk', () => {
   const { x, z, radius } = tree
-  expect(x).toBeLessThan(0)
+  expect(x).toBeGreaterThan(0)
   expect(z).toBeGreaterThan(0)
+  expect(swing.turn).toBeCloseTo(Math.atan2(openAirPlacement.x - swing.x, openAirPlacement.z - swing.z), 5)
   expect(walkable(x, z)).toBeFalse()
   const p: Vec3 = [x, characterSoleHeight, z - 5]
   createPlayerMotion(p).move(2, 0, 5)
@@ -28,8 +30,14 @@ test('tree mesh has valid triangles and a tapered crown inside its culling bound
   expect(indices.length % 3).toBe(0)
   expect(indices.every(i => i < vertices.length / 10)).toBeTrue()
   expect(vertices.every(Number.isFinite)).toBeTrue()
+  const fixtures = uplights.map(([x, z]) => rotateTree(x, z))
   let height = 0, width = 0, lower = 0, upper = 0
   for (let i = 0; i < vertices.length; i += 10) {
+    const kind = vertices[i + 9]
+    if (kind >= 2 && kind <= 6) {
+      const centers = kind === 2 ? fixtures : [fixtures[kind - 3]]
+      expect(centers.some(([x, z]) => Math.hypot(vertices[i] - x, vertices[i + 2] - z) < .291)).toBeTrue()
+    }
     height = Math.max(height, vertices[i + 1])
     width = Math.max(width, Math.abs(vertices[i]), Math.abs(vertices[i + 2]))
     if (vertices[i + 9] === 1) {

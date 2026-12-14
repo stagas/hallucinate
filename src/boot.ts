@@ -1,6 +1,7 @@
 import './style.css'
 import fragment from './glsl/loading.frag'
 import { backdropVertex, marquee } from './marquee.ts'
+import { adaptiveEconomy, renderRatio } from './render-quality.ts'
 import { createProgram } from './webgl.ts'
 
 const loading = document.querySelector<HTMLElement>('#loading')!
@@ -14,9 +15,10 @@ function showMarquee() {
   const aspect = gl.getUniformLocation(program, 'aspect')
   gl.useProgram(program)
   marquee(gl)
+  const economy = adaptiveEconomy()
   function draw(stamp: number) {
     if (!gl) return
-    const scale = Math.min(devicePixelRatio, Math.sqrt(1366 * 768 / (innerWidth * innerHeight)))
+    const scale = renderRatio(economy)
     const w = Math.max(1, Math.round(innerWidth * scale)), h = Math.max(1, Math.round(innerHeight * scale))
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w

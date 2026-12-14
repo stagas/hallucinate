@@ -1,3 +1,4 @@
+import { counterZ, kiosk, kioskLocal, kioskMenuZ, kioskTiles, menuSize } from './courtyard.ts'
 import type { Vec3 } from './types.ts'
 
 export const drinks = [
@@ -32,13 +33,22 @@ export const barTiles: { x: number; y: number; index: number }[] = []
 export const barCenters: number[] = []
 
 export function pickDrink(eye: Vec3, ray: Vec3, player: Vec3) {
-  if (ray[2] <= 0 || eye[2] >= tileZ || player[2] < -10 || player[1] > 3) return
-  const t = (tileZ - eye[2]) / ray[2]
+  const outside = player[2] > 0
+  if (outside) {
+    player = kioskLocal(player)
+    eye = kioskLocal(eye)
+    ray = [ray[2], ray[1], -ray[0]]
+  }
+  const plane = outside ? kioskMenuZ : tileZ
+  const counter = outside ? counterZ - .425 : -2.83
+  const radius = (outside ? menuSize : tileSize) / 2
+  if (ray[2] <= 0 || eye[2] >= plane || player[2] < plane - 9.1 || player[2] > plane || player[1] > 3) return
+  const t = (plane - eye[2]) / ray[2]
   const x = eye[0] + ray[0] * t, y = eye[1] + ray[1] * t
   if (Math.abs(player[0] - x) > 5.5) return
-  if (eye[2] < -2.83 && eye[1] + ray[1] * (-2.83 - eye[2]) / ray[2] < 1.16) return
-  for (const tile of barTiles) {
-    if (Math.abs(tile.x - x) < tileSize / 2 && Math.abs(tile.y - y) < tileSize / 2) return drinks[tile.index]
+  if (eye[2] < counter && eye[1] + ray[1] * (counter - eye[2]) / ray[2] < (outside ? kiosk.deck + 1.15 : 1.16)) return
+  for (const tile of (outside ? kioskTiles : barTiles)) {
+    if (Math.abs(tile.x - x) < radius && Math.abs(tile.y - y) < radius) return drinks[tile.index]
   }
 }
 

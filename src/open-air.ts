@@ -2,7 +2,7 @@ import type { Point, Vec3 } from './types.ts'
 
 // World position of the screen and heading toward the audience, measured
 // from +Z toward +X. The entire stage uses this one coordinate frame.
-export const openAirPlacement = { x: 42, z: 53, yawDegrees: 218 }
+export const openAirPlacement = { x: -5, z: 54, yawDegrees: 180 }
 
 const { x, z, yawDegrees } = openAirPlacement
 export const stageYaw = yawDegrees * Math.PI / 180

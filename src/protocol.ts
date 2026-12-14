@@ -12,7 +12,7 @@ export const S_ONLINE = 10
 
 export const roomCount = 1
 export const positionScale = 100
-export const protocolVersion = 54
+export const protocolVersion = 56
 
 const angleScale = 256 / (Math.PI * 2)
 const motionSize = 14

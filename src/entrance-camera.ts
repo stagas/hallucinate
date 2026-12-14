@@ -2,6 +2,7 @@ import { doorX, hall } from './berghain.ts'
 import { createDoorwayCamera } from './camera-doorway.ts'
 import { cameraBetween, cameraRadius } from './camera-flight.ts'
 import { roofHeight, wallDepth } from './club-facade.ts'
+import { kiosk, yardSolids } from './courtyard.ts'
 import { stageBoxes, stageLocal } from './open-air.ts'
 import type { createSwingDoorPhysics } from './swing-doors.ts'
 import { doorwayZ, leafThickness, leafWidth } from './swing-doors.ts'
@@ -21,10 +22,30 @@ const walls: [Vec3, Vec3][] = [
   [[-side, hall.height, back], [side, roofHeight, wallDepth]]
 ]
 
+for (const { x, z, w, d, top } of yardSolids) {
+  if (top >= kiosk.eaves) walls.push([[x - w, 0, z - d], [x + w, top, z + d]])
+}
+// Sweep the two planes of the gable so a high orbit stays under the roof.
+function roofSweep(from: Vec3, to: Vec3, radius: number) {
+  if (Math.max(from[1], to[1]) + radius < kiosk.eaves - .4) return 1
+  const slope = (kiosk.peak - kiosk.eaves) / kiosk.half
+  let clear = 1
+  for (const side of [-1, 1]) {
+    const a = from[1] - (kiosk.peak + kiosk.deck) + side * slope * (from[2] - kiosk.z)
+    const b = to[1] - (kiosk.peak + kiosk.deck) + side * slope * (to[2] - kiosk.z)
+    if (a === b) continue
+    const t = ((a < b ? -.18 - radius : .18 + radius) - a) / (b - a)
+    if (t < 0 || t > clear) continue
+    const u = side * (from[2] + t * (to[2] - from[2]) - kiosk.z), v = kiosk.x - from[0] - t * (to[0] - from[0])
+    if (u >= -radius && u <= kiosk.half + .65 + radius && v <= .65 + radius && v >= -kiosk.depth - .65 - radius) clear = t
+  }
+  return clear
+}
+
 // The doorway flight is allowed through the aperture. The orbit still
 // respects the walls, even when the target is just outside the building.
 export function sweepBuilding(from: Vec3, to: Vec3, radius: number) {
-  const club = Math.min(sweepWalls(walls, from, to, radius), trunkSweep(from, to, radius))
+  const club = Math.min(sweepWalls(walls, from, to, radius), trunkSweep(from, to, radius), roofSweep(from, to, radius))
   const [u, v] = stageLocal(from[0], from[2]), [a, b] = stageLocal(to[0], to[2])
   if (Math.min(u, a) > 17 + radius || Math.max(u, a) < -17 - radius || Math.min(v, b) > 7 + radius || Math.max(v, b) < -2 - radius) return club
   return Math.min(club, sweepWalls(stageWalls, [u, from[1], v], [a, to[1], b], radius))

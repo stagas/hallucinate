@@ -3,6 +3,7 @@ import { pickDrink } from './bars.ts'
 import { cameraInputBlend, createCameraFollow, filterCameraInput, isScenePointerTarget, setSceneMouseDragging } from './camera-input.ts'
 import { cameraRay, createCameraMatrix, updateCameraMatrix } from './camera-matrix.ts'
 import { characterHeight, characterRunSpeed, characterSoleHeight, strollerWalkSpeed } from './character-data.ts'
+import { availableSeat, standBesideSeat } from './courtyard.ts'
 import { crowdContact } from './crowd-motion.ts'
 import { createEntranceCamera } from './entrance-camera.ts'
 import { bindKeyboardInput, isJumpHeld, readMoveInput } from './input.ts'
@@ -13,7 +14,7 @@ import { createPlayerMotion } from './player-motion.ts'
 import { createSwingDoorPhysics } from './swing-doors.ts'
 import { type createTreeSwing, swing as anchor } from './tree-swing.ts'
 import type { Player, Point, Vec3 } from './types.ts'
-import { indoors, seats, walkable } from './venue.ts'
+import { floorAt, indoors, seats, walkable } from './venue.ts'
 
 export function createControls(
   canvas: HTMLCanvasElement,
@@ -53,10 +54,21 @@ export function createControls(
   const entrance = createEntranceCamera(motion.hinges, p, eye)
   const follow = createCameraFollow()
   let goal: Point | undefined
-  let seat: Vec3 | undefined
+  let seat: Vec3 | undefined, seatTurn = 0, bench = false
   const pointers = new Map<number, Point>()
   let pinch = 0, press: Point | undefined
 
+  let previousZoom: number | undefined
+  function frameSeat() {
+    if (p[2] <= 0 || !player.seated) return
+    const couch = player.seatPose === 'bench'
+    const heading = player.turn + Math.PI
+    desiredYaw = yaw + Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw))
+    desiredPitch = couch ? .10 : .042
+    previousZoom = desiredZoom
+    desiredZoom = couch ? (innerWidth < innerHeight ? 3.72 : 3.26) : 2.86
+  }
+  frameSeat()
   function stand(jumping = false) {
     if (!player.seated) return
     if (swing.rider === player) {
@@ -68,8 +80,13 @@ export function createControls(
       }
       return
     }
-    p[2] = -4.42
-    p[1] = characterSoleHeight
+    if (previousZoom !== undefined) {
+      desiredZoom = previousZoom
+      previousZoom = undefined
+    }
+    if (p[2] > 0) standBesideSeat(p, player.turn)
+    else p[2] = -4.42
+    p[1] = floorAt(p[0], p[2], .19) + characterSoleHeight
     player.seated = false
     player.seatPose = undefined
   }
@@ -84,12 +101,15 @@ export function createControls(
       swing.sit(player)
     } else if (seat && motion.airTime === undefined) {
       goal = undefined
+      keys.clear()
+      mobile.reset()
       p[0] = seat[0]
       p[1] = seat[1]
       p[2] = seat[2]
-      player.turn = 0
+      player.turn = seatTurn
       player.seated = true
-      player.seatPose = 'chair'
+      player.seatPose = bench ? 'bench' : 'chair'
+      frameSeat()
     } else nextDance()
   }
   function startJumping() {
@@ -146,7 +166,7 @@ export function createControls(
     if (!pointers.size) setSceneMouseDragging(canvas, false)
     if (press && event.type === 'pointerup') {
       const ray = cameraRay(camera, press[0] * 2 / innerWidth - 1, 1 - press[1] * 2 / innerHeight, innerWidth / innerHeight)
-      const drink = indoors(p[0], p[2]) && pickDrink(eye, ray, p)
+      const drink = pickDrink(eye, ray, p)
       if (drink) {
         goal = undefined
         network.chat(drink)
@@ -197,7 +217,7 @@ export function createControls(
       player.turn = smoothAngle(player.turn, Math.atan2(dx, dz), 22, dt)
     }
     const forward = goal ? -(dx * sin + dz * cos) / Math.max(1, length) : input[2]
-    yaw = follow(yaw, player.turn, length > 0, forward, manual || swing.rider === player, dt)
+    yaw = follow(yaw, player.turn, length > 0, forward, manual || !!player.seated, dt)
     if (!manual) desiredYaw = yaw
     const speed = (walking ? strollerWalkSpeed : characterRunSpeed) / Math.max(1, length)
     const x = p[0], z = p[2]
@@ -216,9 +236,21 @@ export function createControls(
     player.modeTime = airTime
     player.idleClipIndex = length || airTime !== undefined || player.seated || walking ? 0 : dance
     updateDog(player)
-    seat = airTime === undefined ? seats.find(([x, , z]) => Math.hypot(p[0] - x, p[2] - z) < 1.2) : undefined
+    seat = undefined
+    if (!player.seated && airTime === undefined) {
+      if (p[2] > 0) {
+        const outdoor = availableSeat(p, network.peers)
+        seat = outdoor?.position
+        seatTurn = outdoor?.turn ?? 0
+        bench = outdoor?.stool === false
+      } else {
+        seat = seats.find(([x, , z]) => Math.hypot(p[0] - x, p[2] - z) < 1.2)
+        seatTurn = 0
+        bench = false
+      }
+    }
     target[0] = p[0]
-    target[1] = p[1] + (player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
+    target[1] = p[1] + (player.seatPose === 'bench' ? 1.06 : player.seated ? .64 : 1.28) * player.resolvedStyle.age.size
     target[2] = p[2]
     if (swing.rider === player) {
       // Hold some of the frame on the tree so the rider moves across it.

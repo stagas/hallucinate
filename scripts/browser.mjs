@@ -63,7 +63,7 @@ try {
       const [x, , z] = stagePoint(0, 0, 30)
       await page.addInitScript(position => localStorage.setItem('party-position', JSON.stringify(position)), { x, z, turn: stageYaw - Math.PI })
     }
-    await page.goto(url + '?fps&native', { waitUntil: 'domcontentloaded' })
+    await page.goto(url + (mobile ? '?fps' : '?fps&native'), { waitUntil: 'domcontentloaded' })
     await page.waitForSelector('#hud:visible')
     return page
   }
@@ -74,6 +74,15 @@ try {
   const phone = await enter(true)
   for (const page of [desktop, phone]) await page.getByText('2 online').waitFor()
   await phone.locator('#mobile-joystick').waitFor()
+  await phone.locator('#help').tap()
+  const economy = phone.getByLabel('Adaptive Economy')
+  assert.ok(await economy.isChecked())
+  await economy.tap()
+  await phone.waitForFunction(() => document.querySelector('#scene').width === innerWidth * devicePixelRatio)
+  assert.equal(await phone.evaluate(() => localStorage.getItem('party-adaptive-economy')), 'false')
+  await economy.tap()
+  await phone.waitForFunction(() => document.querySelector('#scene').width < innerWidth * devicePixelRatio)
+  await phone.getByLabel('Close settings').tap()
   assert.equal(await phone.locator('#dance').innerText(), '')
   assert.ok(!(await desktop.locator('#chat-toggle').innerText()).includes('Global chat'))
   assert.ok(!(await desktop.locator('#avatar').innerText()).includes('Avatar'))

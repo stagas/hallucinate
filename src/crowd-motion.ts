@@ -1,19 +1,24 @@
-import { createPlayer, indoorDancerCount } from './actors.ts'
+import { createPlayer, indoorDancerCount, stageDancerCount } from './actors.ts'
 import { barCenters } from './bars.ts'
 import { characterSoleHeight, pedestrianWalkStride } from './character-data.ts'
 import { streetLooks } from './character-style.ts'
+import { kiosk, kioskTurn, pavilionFloor } from './courtyard.ts'
 import { smoothAngle } from './math.ts'
 import { onDanceFloor, openAirPlacement } from './open-air.ts'
 import { collideRoom, obstacleRadius, overlapsPerson, sameLevel } from './room-collision.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { floorAt, inside } from './venue.ts'
 
+function stations() {
+  return [...barCenters.map(x => ({ x, z: -1.55 })), { x: kiosk.x + 1.42, z: kiosk.z }]
+}
+
 export function staffForBars() {
-  return barCenters.map((x, i) => createPlayer(streetLooks[i ? 2 : 6].style, [x, .32 + characterSoleHeight, -1.55], 200 + i))
+  return stations().map(({ x, z }, i) => createPlayer(streetLooks[[6, 2, 7][i]].style, [x, crowdHeight(x, z), z], 200 + i))
 }
 
 // A bartender keeps a local nudge until the next walk to a shared station.
-const staffRoutes = new WeakMap<Player, { station: number; t: number; seconds: number }>()
+const staffRoutes = new WeakMap<Player, { x: number; z: number; station: number; t: number; seconds: number }>()
 export function updateStaff(staff: Player[], seconds: number) {
   for (const [i, actor] of staff.entries()) {
     const phase = (seconds + i * 11) % 56
@@ -24,15 +29,18 @@ export function updateStaff(staff: Player[], seconds: number) {
     const p = actor.position
     const dt = route ? Math.max(0, seconds - route.seconds) : 1
     const [oldX, , oldZ] = p
+    const outside = i === barCenters.length
+    const axis = outside ? 2 : 0
     if (!route) {
-      p[0] = barCenters[i] + 2.94 * (from + direction * t)
-      staffRoutes.set(actor, { station, t, seconds })
+      p[axis] += 2.94 * (from + direction * t)
+      staffRoutes.set(actor, { x: oldX, z: oldZ, station, t, seconds })
     } else {
       const previous = route.station === station ? route.t : 0
       if (t > previous) {
         const blend = (t - previous) / (1 - previous)
-        p[0] += (barCenters[i] + 2.94 * (from + direction) - p[0]) * blend
-        p[2] += (-1.55 - p[2]) * blend
+        const offset = 2.94 * (from + direction)
+        p[0] += (route.x + (outside ? 0 : offset) - p[0]) * blend
+        p[2] += (route.z + (outside ? offset : 0) - p[2]) * blend
         p[1] = crowdHeight(p[0], p[2])
       }
       route.station = station
@@ -41,13 +49,20 @@ export function updateStaff(staff: Player[], seconds: number) {
     }
     const distance = route ? Math.hypot(p[0] - oldX, p[2] - oldZ) : t * 2.94
     const walking = t < 1
-    const heading = walking ? (route && distance ? Math.atan2(p[0] - oldX, p[2] - oldZ) : direction * Math.PI / 2) : Math.PI
+    const yaw = outside ? kioskTurn : 0
+    const heading = walking && route && distance
+      ? Math.atan2(p[0] - oldX, p[2] - oldZ)
+      : yaw + (walking ? direction * Math.PI / 2 : Math.PI)
     actor.turn = smoothAngle(actor.turn, heading, 9, dt)
     actor.motionBlend += (Number(walking) - actor.motionBlend) * (1 - Math.exp(-13 * dt))
     if (actor.motionBlend < 1 / 32) actor.motionBlend = 0
     actor.mode = actor.motionBlend ? 'walk' : 'stand'
     actor.modeTime = ((actor.modeTime ?? 0) + distance / (pedestrianWalkStride * actor.resolvedStyle.age.size)) % 1
   }
+}
+
+function danceArea(x: number, z: number) {
+  return onDanceFloor(x, z) || pavilionFloor(x, z)
 }
 
 const surfaceStepHeight = .45
@@ -71,7 +86,7 @@ export function crowdHeight(x: number, z: number) {
 // validating a step the sender already swept against its local obstacles.
 export function clearSpot(actors: Player[], actor: Player, x: number, z: number) {
   const y = crowdHeight(x, z)
-  return (inside(x, z, .39) || onDanceFloor(x, z)) && Math.abs(y - actor.position[1]) <= surfaceStepHeight
+  return (inside(x, z, .39) || danceArea(x, z)) && Math.abs(y - actor.position[1]) <= surfaceStepHeight
     && floorAt(x, z, .3) <= y - characterSoleHeight + surfaceStepHeight
     && !blockedByPedestrian(actors, actor, x, y, z, .555)
 }
@@ -91,11 +106,11 @@ function nudgePedestrian(person: Player, from: Vec3, to: Point, neighbors: Playe
   const scale = Math.min(approach * .75, .08) / travel
   for (const sign of [side, -side]) {
     const x = p[0] + (dx + dz * sign) * scale, z = p[2] + (dz - dx * sign) * scale
-    if (!inside(x, z) && !onDanceFloor(x, z)) continue
+    if (!inside(x, z) && !danceArea(x, z)) continue
     const [nx, nz] = collideRoom(p, x, z, surfaceStepHeight, obstacleRadius)
     const moved = Math.hypot(nx - p[0], nz - p[2])
     if (
-      moved < .001 || moved > Math.SQRT2 * scale * travel + .002 || (!inside(nx, nz) && !onDanceFloor(nx, nz))
+      moved < .001 || moved > Math.SQRT2 * scale * travel + .002 || (!inside(nx, nz) && !danceArea(nx, nz))
       || Math.hypot(nx - from[0], nz - from[2]) <= separation
     ) {
       continue
@@ -145,20 +160,23 @@ export function crowdContact(actors: Player[], nudged: (index: number) => void) 
   }
 }
 
+// Preserve centimetre precision even when the stage is moved far away.
+function nudgeOrigin(index: number) {
+  if (index < indoorDancerCount) return undefined
+  return index < indoorDancerCount + stageDancerCount ? openAirPlacement : kiosk
+}
 export const crowdPacket = 14
 export function encodeNudge(index: number, x: number, z: number) {
   const bytes = new Uint8Array(6), view = new DataView(bytes.buffer)
   bytes[0] = crowdPacket
   bytes[1] = index
-  // Encode outdoor nudges relative to the screen so moving the stage beyond
-  // the signed 16-bit centimeter range does not wrap dancer positions.
-  const outdoor = index >= indoorDancerCount
-  view.setInt16(2, Math.round((x - (outdoor ? openAirPlacement.x : 0)) * 100))
-  view.setInt16(4, Math.round((z - (outdoor ? openAirPlacement.z : 0)) * 100))
+  const origin = nudgeOrigin(index)
+  view.setInt16(2, Math.round((x - (origin?.x ?? 0)) * 100))
+  view.setInt16(4, Math.round((z - (origin?.z ?? 0)) * 100))
   return bytes
 }
 export function decodeNudge(view: DataView) {
   if (view.byteLength !== 6) throw new Error('Invalid crowd update')
-  const index = view.getUint8(1), outdoor = index >= indoorDancerCount
-  return { index, x: view.getInt16(2) / 100 + (outdoor ? openAirPlacement.x : 0), z: view.getInt16(4) / 100 + (outdoor ? openAirPlacement.z : 0) }
+  const index = view.getUint8(1), origin = nudgeOrigin(index)
+  return { index, x: view.getInt16(2) / 100 + (origin?.x ?? 0), z: view.getInt16(4) / 100 + (origin?.z ?? 0) }
 }

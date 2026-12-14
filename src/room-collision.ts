@@ -1,5 +1,6 @@
 import { doorX, hall } from './berghain.ts'
 import { characterHeight, characterSoleHeight } from './character-data.ts'
+import { lounges, yardSolids } from './courtyard.ts'
 import { stageBoxes, stageDistanceSq } from './open-air.ts'
 import { type CollisionEdge, slideCircle } from './slide-circle.ts'
 import type { DoorObstacle } from './swing-doors.ts'
@@ -57,8 +58,16 @@ export function collideRoom(
     if (cx - w > right + reach || cx + w < left - reach || cz - d > front + reach || cz + d < back - reach) return
     boxes.push({ left: cx - w, right: cx + w, back: cz - d, front: cz + d, radius })
   }
-  for (const solid of solids) {
+  for (const solid of (oz > 1 ? yardSolids : solids)) {
     if (solid.top > from[1] - characterSoleHeight + step) add(solid.x, solid.z, solid.w, solid.d, propRadius)
+  }
+  if (oz > 1) for (const group of lounges) {
+    const reach = 4 + propRadius
+    if (group.x < left - reach || group.x > right + reach || group.z < back - reach || group.z > front + reach) continue
+    for (const { top, corners } of group.furniture) {
+      if (top <= from[1] - characterSoleHeight + step) continue
+      for (let i = 0; i < 4; i++) edges.push({ a: corners[i], b: corners[(i + 1) % 4], radius: propRadius })
+    }
   }
   if (atTrunk(ox, oz, 2)) {
     for (const edge of trunkEdges) {

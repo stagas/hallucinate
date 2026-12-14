@@ -2,7 +2,7 @@ import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import fragment from './glsl/tree.frag'
 import vertex from './glsl/tree.vert'
 import { type growTree, treeRandom } from './tree-geometry.ts'
-import { tree, uplights } from './tree-site.ts'
+import { rotateTree, tree, uplights } from './tree-site.ts'
 import { swing } from './tree-swing.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
 
@@ -62,7 +62,7 @@ function leaves() {
 
 export function treeUniforms(gl: WebGL2RenderingContext, program: WebGLProgram) {
   gl.uniform2f(programUniformLocation(gl, program, 'treeOrigin'), tree.x, tree.z)
-  gl.uniform2fv(programUniformLocation(gl, program, 'uplights'), uplights.flat())
+  gl.uniform2fv(programUniformLocation(gl, program, 'uplights'), uplights.flatMap(([x, z]) => rotateTree(x, z)))
 }
 
 export function createTree(gl: WebGL2RenderingContext, signal: AbortSignal) {

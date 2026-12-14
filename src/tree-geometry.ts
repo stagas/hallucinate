@@ -1,5 +1,5 @@
 import { add, cross, normalize, scale, smoothstep, subtract } from './math.ts'
-import { uplights } from './tree-site.ts'
+import { treeCos, treeSin, uplights } from './tree-site.ts'
 import { addTreeSwing } from './tree-swing-mesh.ts'
 import type { Vec3 } from './types.ts'
 
@@ -187,6 +187,13 @@ export function growTree() {
   for (const [i, [x, z]] of uplights.entries()) {
     limb([[x, -.01, z], [x, .13, z], [x, .21, z]], [.29, .29, .24], 16, 2)
     limb([[x, .21, z], [x, .235, z], [x, .236, z]], [.21, .19, 0], 16, i + 3)
+  }
+  // Finish all ring seams in local space before rotating the mesh once.
+  // The swing has its own frame aligned to the rotated branch.
+  for (let i = 0; i < vertices.length; i += 10) {
+    const x = vertices[i], z = vertices[i + 2]
+    vertices[i] = treeCos * x + treeSin * z
+    vertices[i + 2] = treeCos * z - treeSin * x
   }
   addTreeSwing(vertices, indices)
   return { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) }

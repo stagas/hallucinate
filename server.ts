@@ -121,7 +121,8 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
   if (
     Math.max(Math.abs(packet.x), Math.abs(packet.y)) > sceneToProtocol(worldLimit)
     || packet.height < 0 || packet.height > sceneToProtocol(hall.height) || packet.idleClipIndex > danceCount
-    || packet.jetpackFlight !== 'ground' || packet.seatedPose && packet.seatedPose !== 'chair' && packet.seatedPose !== 'swing'
+    || packet.jetpackFlight !== 'ground'
+    || packet.seatedPose && packet.seatedPose !== 'bench' && packet.seatedPose !== 'chair' && packet.seatedPose !== 'swing'
   ) throw new Error('Invalid pose')
   if (packet.style) {
     validatePlayerStyle(packet.style)
