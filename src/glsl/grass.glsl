@@ -12,8 +12,8 @@ vec4 grassLight(vec2 p) {
   vec2 q = mat2(stageFrame.z, stageFrame.w, -stageFrame.w, stageFrame.z) * (p - stageFrame.xy);
   vec2 spill = q - vec2(0., 8.);
   float pool = max(0., 1. - dot(spill, spill) * .0014);
-  vec3 neon = mix(vec3(.036,.073,.22),vec3(.21,.024,.13),smoothstep(-10.,10.,q.x));
-  light.rgb += pool * pool * (neon - vec3(.035,.07,.05));
+  // Give both halves of the lawn the same violet spill beneath the beams.
+  light.rgb += pool * pool * vec3(.083,-.015,.12);
   // Shorter, worn grass under the crowd and below the front step.
   light.a *= 1. - .70 * pool * pool;
   return light;

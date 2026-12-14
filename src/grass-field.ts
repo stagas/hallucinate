@@ -1,7 +1,8 @@
 import { doorX, hall } from './berghain.ts'
 import { buddha } from './buddha.ts'
 import { fireLounge, kiosk, lounges, rugHalf } from './courtyard.ts'
-import { seededRandom, smoothstep } from './math.ts'
+import { danceWear, footpathMap } from './grass-paths.ts'
+import { clamp, seededRandom, smoothstep } from './math.ts'
 import { rotateTree, tree, uplights } from './tree-site.ts'
 import { bonfire } from './yard-obstacles.ts'
 
@@ -48,7 +49,8 @@ function grassTile(random: () => number) {
 // Four texels per metre. The margin is plain lawn, so clamping at the
 // edges continues seamlessly into the rest of the world.
 const width = 512, height = 768, texelsPerMeter = 4
-function courtyardMap() {
+function courtyardMap(tile: Uint8Array) {
+  const paths = footpathMap(width, height, texelsPerMeter)
   const data = new Uint8ClampedArray(width * height * 4)
   const rugs = lounges.filter(l => !l.y).map(l => ({ x: l.x, z: l.z, c: Math.cos(l.turns[0]), s: Math.sin(l.turns[0]) }))
   const lamps = uplights.map(([x, z]) => rotateTree(x, z))
@@ -78,7 +80,24 @@ function courtyardMap() {
       const shade = (.44 + .56 * smoothstep(0, 1.65, gap)) * (.34 + .66 * smoothstep(1, 10.4, root))
       const porch = Math.exp(-.095 * ((x - doorX) ** 2 + (z - .75) ** 2))
       const amber = firelight + 78 * porch + 39 * (1 - smoothstep(0, 4, bar))
-      let r = 33 * shade + amber, g = 60 * shade + amber * .68, b = 44 * shade + amber * .35
+      // Reuse the meadow noise at world scale to break up the grass along
+      // the shoulders and leave little islands of green in the worn centres.
+      const index = j * width + i
+      const crowd = danceWear(x, z)
+      let wear = Math.max(paths[index] / 255, crowd), dry = 0
+      if (wear) {
+        const sample = ((j % size) * size + i % size) * 4
+        const mottling = (tile[sample] - 116) * .002 + (tile[sample + 1] - 128) * .0035 + (tile[sample + 2] - 128) * .002
+        // Keep variation at the edges, with less mottling in the packed rows.
+        const variation = 1 - .65 * smoothstep(.05, .55, crowd)
+        wear = clamp(wear + mottling * Math.sqrt(wear) * variation, 0, 1)
+        // Trails show the paler green stems. Reserve straw tones for
+        // the most heavily trampled grass under the crowd.
+        dry = smoothstep(.55, 1.03, wear + (tile[sample + 3] - 128) * .003 * variation)
+      }
+      let r = (33 + wear * (25 + 32 * dry)) * shade + amber
+      let g = (60 + wear * (25 - 6 * dry)) * shade + amber * .68
+      let b = (44 + wear * (9 - 5 * dry)) * shade + amber * .35
       if (root < 16) {
         for (let n = 0; n < lamps.length; n++) {
           const [u, v] = lamps[n]
@@ -90,11 +109,11 @@ function courtyardMap() {
           gap = Math.min(gap, (Math.sqrt(d2) - .18) * tree.scale)
         }
       }
-      const p = (j * width + i) * 4
+      const p = index * 4
       data[p] = r
       data[p + 1] = g
       data[p + 2] = b
-      data[p + 3] = 255 * smoothstep(.3, .9, gap) * (1 - .67 * porch)
+      data[p + 3] = 255 * smoothstep(.3, .9, gap) * (1 - .67 * porch) * (1 - .86 * wear)
     }
   }
   return new Uint8Array(data.buffer)
@@ -102,5 +121,5 @@ function courtyardMap() {
 
 export function buildGrassField() {
   const tile = grassTile(seededRandom(5381))
-  return { tile, size, map: courtyardMap(), width, height, texelsPerMeter }
+  return { tile, size, map: courtyardMap(tile), width, height, texelsPerMeter }
 }

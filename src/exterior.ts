@@ -19,7 +19,8 @@ export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTex
   gl.uniform1f(u('moonRadius'), .019)
   gl.uniform1f(u('cityNight'), .63)
   gl.uniform3f(u('sunDirection'), -.885, -.082, .458)
-  gl.uniform3f(u('moonDirection'), .409, .424, -.808)
+  // Above the gap between the tree and stage, seen from the courtyard.
+  gl.uniform3f(u('moonDirection'), .53828, .34978, .76675)
   gl.uniform3f(u('skyHorizon'), .46, .45, .57)
   gl.uniform3f(u('skyZenith'), .055, .084, .20)
   gl.uniform3f(u('skyGlow'), .41, .10, .01)

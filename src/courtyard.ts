@@ -64,7 +64,9 @@ export const rugHalf = 3.12
 function lounge(x: number, z: number, style: Upholstery, color: Vec3, y = 0, target: { x: number; z: number } = openAirPlacement) {
   const facing = Math.atan2(target.x - x, target.z - z)
   const turns = [facing, facing + Math.PI / 2, facing - Math.PI / 2]
-  lounges.push({ x, z, y, style, color, turns, sofaRadius: 2.43, furniture: [] })
+  const group: Lounge = { x, z, y, style, color, turns, sofaRadius: 2.43, furniture: [] }
+  lounges.push(group)
+  return group
 }
 
 function furnish(group: Lounge) {
@@ -96,9 +98,9 @@ const danceFloor = { x: kiosk.x + 8.32, z: kiosk.z }
 lounge(danceFloor.x, danceFloor.z - 8.38, 'rococo', wine, deck, danceFloor)
 lounge(danceFloor.x, danceFloor.z + 8.38, 'chesterfield', emerald, deck, danceFloor)
 
-lounge(-9, 9, 'chesterfield', cognac)
-lounge(25, 13, 'modular', petrol)
-lounge(25.7, 41.7, 'rococo', [.36, .13, .54], 0, { x: danceCenter[0], z: danceCenter[2] })
+export const entranceLounge = lounge(-9, 9, 'chesterfield', cognac)
+export const treeLounge = lounge(25, 13, 'modular', petrol)
+export const stageLounge = lounge(25.7, 41.7, 'rococo', [.36, .13, .54], 0, { x: danceCenter[0], z: danceCenter[2] })
 
 // A gap on each axis gives a straight approach from the tree and the statue.
 export const fireLounge: Lounge = {

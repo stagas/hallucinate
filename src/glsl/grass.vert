@@ -29,7 +29,8 @@ void main() {
   vec2 sway = vec2(.14 + wind.y*1.14, .08 + wind.x*.7 + wind.y*.42);
   sway += away * (4. * press);
   vec2 offset = right * (shape.w * shape.z) + tip * (shape.xy + root.z*sway);
-  vec2 point = p + size * offset;
+  // Trampled blades lie flatter but still cover the turf.
+  vec2 point = p + size * (2. - light.a) * offset;
   gl_Position = viewProjection * vec4(point.x, height, point.y, 1.);
   vec3 tint = grassColor(light.rgb, growth, wind.y);
   vec3 sun = mix(vec3(.015,.083,.061), vec3(.164,.134,.012), root.w);

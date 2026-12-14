@@ -22,12 +22,15 @@ export function stageDistanceSq(px: number, pz: number) {
 }
 
 export const openAirRange = 42
+export const deckHeight = .68, deckFront = 5
+// Stage-local distances shared by the dancers, nudge limits and trampled grass.
+export const danceFan = { origin: deckFront + 1.5, core: 12.5, radius: 24 }
 const danceFront = 7, danceBack = 32
 export const danceCenter = stagePoint(0, 0, (danceFront + danceBack) / 2)
 export function onDanceFloor(px: number, pz: number) {
-  if (stageDistanceSq(px, pz) > 40 ** 2) return false
+  if (stageDistanceSq(px, pz) > (danceFan.origin + danceFan.radius) ** 2) return false
   const [u, v] = stageLocal(px, pz)
-  return Math.abs(u) < 17 && v > danceFront && v < danceBack
+  return v > danceFront && u * u + (v - danceFan.origin) ** 2 < danceFan.radius ** 2
 }
 
 const half = 9.6, bottom = 3.2, top = bottom + half * 9 / 8
@@ -43,7 +46,6 @@ export const openAirScreen = {
   ]
 }
 
-export const deckHeight = .68, deckFront = 5
 type StageBox = { u: number; v: number; w: number; d: number; top: number; edges: Point[] }
 export const stageBoxes: StageBox[] = []
 function solid(u: number, v: number, width: number, depth: number, top: number) {

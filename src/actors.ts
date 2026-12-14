@@ -2,7 +2,8 @@ import { characterSoleHeight, skinPalette } from './character-data.ts'
 import { createWalkingDog } from './character-dog.ts'
 import { hasWalkingDog, resolvePlayerStyle, streetLooks } from './character-style.ts'
 import { kiosk, kioskPoint, kioskTurn } from './courtyard.ts'
-import { stagePoint, stageYaw } from './open-air.ts'
+import { seededRandom } from './math.ts'
+import { danceFan, stagePoint, stageYaw } from './open-air.ts'
 import type { Player, PlayerStyle, Vec3 } from './types.ts'
 import { floorAt, stageFront } from './venue.ts'
 
@@ -36,24 +37,35 @@ export function updateDog(player: Player) {
 
 // Ambient dancers have stable outfits, locations and clip IDs across clients.
 // They never occupy a multiplayer ID or appear in chat or the online count.
-export const indoorDancerCount = 144, stageDancerCount = 88
+export const indoorDancerCount = 144, stageDancerCount = 132
 export function createCrowd(openAir = false) {
-  let seed = openAir ? 8181 : 1999
-  function random() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    return seed / 4294967296
-  }
+  const random = seededRandom(openAir ? 8181 : 1999)
   const actors: Player[] = []
   for (let attempt = 0; attempt < 1200 && actors.length < (openAir ? stageDancerCount : indoorDancerCount); attempt++) {
-    const u = (random() - .5) * (openAir ? 27 : 30)
-    const v = openAir ? 8 + random() * (actors.length < 64 ? 13 : 20) : stageFront + 1.1 + (actors.length < 99 ? 21 * random() : 58 * random())
-    if (!openAir && Math.abs(u) < 3.2 && (v < stageFront + 3 || Math.abs(v - spawnZ) < 6)) continue
+    let u: number, v: number
+    if (openAir) {
+      // Fill each sector in turn. Start with a denser crowd near the steps,
+      // then scatter the rest out into the fading edge of the grass.
+      const sector = (actors.length % 6 + random()) / 6
+      const radius = Math.sqrt(random()) * (actors.length < 72 ? danceFan.core + 2.5 : danceFan.radius - 2.5)
+      // Narrow the arc near the steps so even the wings have 1.5 m of clearance.
+      if (radius < 1.5) continue
+      const angle = (2 * sector - 1) * Math.acos(1.5 / radius)
+      u = Math.sin(angle) * radius
+      v = danceFan.origin + Math.cos(angle) * radius
+    } else {
+      u = (random() - .5) * 30
+      v = stageFront + 1.1 + (actors.length < 99 ? 21 * random() : 58 * random())
+      if (Math.abs(u) < 3.2 && (v < stageFront + 3 || Math.abs(v - spawnZ) < 6)) continue
+    }
     const [x, , z] = openAir ? stagePoint(u, 0, v) : [u, 0, v]
     if (floorAt(x, z, 1) || actors.some(a => (x - a.position[0]) ** 2 + (z - a.position[2]) ** 2 < 2.6)) continue
     const look = streetLooks[Math.floor(random() * streetLooks.length)]
     const style = { ...look.style, skinColorIndex: Math.floor(random() * skinPalette.length) }
     const dancer = createPlayer(style, [x, characterSoleHeight, z], actors.length + (openAir ? 301 : 1))
-    dancer.turn = (openAir ? stageYaw : 0) + Math.PI + (random() - .5) * 2.6
+    dancer.turn = openAir
+      ? stageYaw + Math.PI + .75 * Math.atan2(u, v) + (random() - .5) * 1.26
+      : Math.PI + (random() - .5) * 2.6
     dancer.crowdDancer = true
     dancer.idleClipIndex = 1 + Math.floor(random() * 8)
     actors.push(dancer)
@@ -61,7 +73,7 @@ export function createCrowd(openAir = false) {
   return actors
 }
 
-// Dancer indices are shared by every client and the server. Append local staff last.
+// Each session owns its dancers, including any nudges after spawning.
 export function partyDancers() {
   const guests = [...createCrowd(), ...createCrowd(true)]
   // Keep the approach to the counter open between the two dancing groups.

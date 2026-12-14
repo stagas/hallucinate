@@ -26,7 +26,6 @@ export function createControls(
     peers: ReadonlyMap<number, Player>
     swings: ReturnType<typeof createTreeSwing>[]
     pushDoor: (index: number, angle: number) => void
-    nudge: (index: number) => void
     chat: (text: string) => boolean
   },
   left: HTMLElement,
@@ -54,9 +53,8 @@ export function createControls(
   let nudged = false
   const motion = createPlayerMotion(
     p,
-    crowdContact(crowd, index => {
+    crowdContact(crowd, () => {
       nudged = true
-      if (crowd[index].crowdDancer) network.nudge(index)
     }),
     () => characterHeight * player.resolvedStyle.age.size,
     createSwingDoorPhysics(2, network.pushDoor)

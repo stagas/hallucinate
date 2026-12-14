@@ -16,7 +16,7 @@ import {
   stoolZ,
   yardSeats
 } from '../src/courtyard.ts'
-import { clearSpot, crowdHeight, decodeNudge, encodeNudge, staffForBars, updateStaff } from '../src/crowd-motion.ts'
+import { crowdContact, crowdHeight, staffForBars, updateStaff } from '../src/crowd-motion.ts'
 import { sweepBuilding } from '../src/entrance-camera.ts'
 import { openAirPlacement } from '../src/open-air.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
@@ -62,7 +62,7 @@ test('outside shelf picks the same 24 emojis and rejects distant or blocked orde
     expect(pickDrink(kioskPoint(x, .2, stoolZ), [-1, (y - .2) / (kioskMenuZ - stoolZ), 0], player)).toBeUndefined()
   }
 })
-test('the bartender walks behind the counter and the pavilion dancers use shared nudges', () => {
+test('the bartender walks behind the counter and pavilion dancers yield locally', () => {
   const staff = staffForBars()
   const bartender = staff[2]
   updateStaff(staff, 6.1)
@@ -78,11 +78,12 @@ test('the bartender walks behind the counter and the pavilion dancers use shared
   for (const person of group) {
     const [x, y, z] = person.position
     expect(y).toBeCloseTo(crowdHeight(x, z))
-    const bytes = encodeNudge(crowd.indexOf(person), x + .04, z)
-    const nudge = decodeNudge(new DataView(bytes.buffer))
-    expect(crowd[nudge.index]).toBe(person)
-    expect(clearSpot(crowd, person, nudge.x, nudge.z)).toBeTrue()
   }
+  const [x, y, z] = group[0].position
+  const contact = crowdContact(crowd, i => expect(crowd[i]).toBe(group[0]))
+  createPlayerMotion([x, y, z + .59], contact).move(.016, 0, -5)
+  expect(group[0].position).not.toEqual([x, y, z])
+  expect(partyDancers()[crowd.indexOf(group[0])].position).toEqual([x, y, z])
 })
 test('the center aisle steps onto the deck and stops at the bar, with the camera below the sloped roof', () => {
   const p: Vec3 = kioskPoint(0, characterSoleHeight, -kiosk.depth - 1)

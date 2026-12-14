@@ -223,7 +223,7 @@ export async function start() {
   element('close-chat').onclick = () => showChat(false)
   let lastEmoji: ChatMessage | undefined
   let messageCount = 0
-  const network = connect(player, nickname, crowd, !!restored, {
+  const network = connect(player, nickname, !!restored, {
     pushDoor(index, angle) {
       controls.hinges.receivePush(index, angle, player.position)
     },
@@ -376,7 +376,7 @@ export async function start() {
     }
   }, { signal, capture: true })
 
-  let frameRate = 0, nextHudUpdate = 0
+  let frameRate = 0, nextHudUpdate = 0, staffTime = 0
   let last = 0, sampled = 0, frames = 0, scale = 1, smoothFrames = 0
   const economy = element<HTMLInputElement>('economy')
   economy.checked = adaptiveEconomy()
@@ -409,7 +409,8 @@ export async function start() {
     const ratio = renderRatio(economy.checked, designer.active ? 1 : scale)
     resizeCanvas(ratio)
     const { width, height } = canvas
-    updateStaff(staff, Date.now() / 1000)
+    staffTime += dt
+    updateStaff(staff, staffTime)
     const action = controls.update(dt, dance)
     if (!fps.hidden && stamp >= nextHudUpdate) {
       nextHudUpdate = stamp + 100

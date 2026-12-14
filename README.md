@@ -1,12 +1,12 @@
 # Party
 
-Party is a multiplayer WebGL2 club based on Outlaw Berlin. The main hall has 144 dancers and two staffed bars. Push through the double doors between the bars and follow the lights across the open space to the second stage, where 88 more avatars dance. Nudges are shared with everyone. Only connected players count as online and participate in global chat.
+Party is a multiplayer WebGL2 club based on Outlaw Berlin. The main hall has 144 dancers and two staffed bars. Push through the double doors between the bars and follow the grass paths to the second stage, where 132 dancers fan out around the steps. Each session starts with the same seeded crowd and simulates NPC movement and nudges locally. Only connected players count as online and participate in global chat.
 
 The timber pavilion across from the doors has a dance floor, a staffed counter with six stools and two sofa lounges. Eleven more seating groups surround the courtyard. Approach a cushion from the front and press E or tap × to sit or stand. The couches use the CityVibe bench poses. Click or tap a drink on the shelves to post it in chat.
 
 ## Move the outdoor stage
 
-Edit `openAirPlacement` at the top of [src/open-air.ts](src/open-air.ts). The default screen center is at `x: -5, z: 54`, parallel to the club facade and facing the entrance. Positive Z points out of the entrance. The audience faces the screen, and `yawDegrees` points from the screen toward the audience. A heading of 0 points along +Z and 90 points along +X. The default of 180 faces the stage toward the club.
+Edit `openAirPlacement` at the top of [src/open-air.ts](src/open-air.ts). The default screen center is at `x: 0, z: 54`, parallel to the club facade and facing the entrance. Positive Z points out of the entrance. The audience faces the screen, and `yawDegrees` points from the screen toward the audience. A heading of 0 points along +Z and 90 points along +X. The default of 180 faces the stage toward the club.
 
 The deck, stairs, speaker stacks, lights, screen projection, dancers, collisions and sound move together. Rebuild and restart both the client and server after changing placement.
 
@@ -43,7 +43,7 @@ The settings button offers reduced flashing and a frame counter. Both stages use
 
 ## Music and synchronization
 
-Both stages use the HÖR Berlin playlist. Each stage has its own shuffle, saved start time and queue in SQLite. The server sends both schedules together so dancers, lights and club windows stay in sync. Crossing the threshold switches the YouTube player to the corresponding set at full volume, with no fade or distance attenuation. Muting with the speaker button applies to both stages. Tap the speaker or the YouTube play control if autoplay is blocked. An unavailable embed can cause that client to try another queued set. If playback fails the stage continues with an animated sign and the speaker offers retry. YouTube access, embed permissions and browser media rules still apply. Party does not host recordings.
+Both stages use the HÖR Berlin playlist. Each stage has its own shuffle, saved start time and queue in SQLite. The server sends both music schedules together. Each client times its dance animations, lights and club windows to playback. Crossing the threshold switches the YouTube player to the corresponding set at full volume, with no fade or distance attenuation. Muting with the speaker button applies to both stages. Tap the speaker or the YouTube play control if autoplay is blocked. An unavailable embed can cause that client to try another queued set. If playback fails the stage continues with an animated sign and the speaker offers retry. YouTube access, embed permissions and browser media rules still apply. Party does not host recordings.
 
 Movement uses Berlin's versioned binary WebSocket packets, a join snapshot, changed state at up to 15 Hz, interpolation, heartbeat and automatic reconnection. Chat appears over the sender for four seconds. The production reverse proxy needs to forward the original Host and WebSocket upgrade.
 

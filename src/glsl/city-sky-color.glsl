@@ -23,13 +23,11 @@ vec3 skyRadiance(vec3 ray, vec3 gradient, float moonDistance, float moonDisc) {
   vec3 moonTint = vec3(0.94, 0.92, 0.82);
   float moonHalo = 0.0;
   if (moonVisible > 0.0) {
-    float moonPhase = 0.5 - 0.5 * dot(sunDirection, moonDirection);
-    moonHalo = (1.0 - smoothstep(moonRadius, 0.073, moonDistance)) * moonPhase * cityNight * moonVisible;
+    moonHalo = (1.0 - smoothstep(moonRadius, 0.073, moonDistance)) * cityNight * moonVisible;
     if (moonDisc > 0.0) {
-      vec3 tangent = (ray - moonDirection * dot(ray, moonDirection)) / moonRadius;
-      vec3 normal = tangent - moonDirection * sqrt(max(0.0, 1.0 - dot(tangent, tangent)));
-      float lit = smoothstep(-0.035, 0.08, dot(normal, sunDirection));
-      float moon = 0.026 * cityNight + lit * mix(0.48, 0.82, cityNight);
+      // Full moon with a slightly softer limb, independent of the sunset.
+      float r = moonDistance / moonRadius;
+      float moon = mix(0.5, 0.84, cityNight) * (1.0 - 0.13 * r * r);
       sky += moonTint * moon * moonDisc * moonVisible;
     }
     sky += moonTint * moonHalo * 0.12;
@@ -39,7 +37,7 @@ vec3 skyRadiance(vec3 ray, vec3 gradient, float moonDistance, float moonDisc) {
   vec3 cloud = vec3(0.0);
   if (ray.y > 0.0) {
     float shape = cloudShape(ray);
-    cloudCover = cloudDensity(ray, shape);
+    cloudCover = cloudDensity(ray, shape) * (1.0 - 0.8 * moonDisc);
     float lit = smoothstep(0.02, 0.28, shape);
     float sunFacing = max(0.0, dot(ray, sunDirection));
     float pink = warmth * sunFacing * (1.0 - cityNight);
@@ -73,9 +71,11 @@ vec3 skyRadiance(vec3 ray, vec3 gradient, float moonDistance, float moonDisc) {
 }
 
 void drawSky() {
-  vec3 ray = skyViewRay(screen);
-  // The Moon's edge needs valid derivatives even when adjacent rays hit the ground.
-  float moonDistance = length(ray - moonDirection);
+  vec3 view = skyViewPlane(screen);
+  vec3 ray = normalize(view);
+  // Measure on the plane through the moon to keep its disc round on wide screens.
+  float moonDepth = max(0.0, dot(moonDirection, skyForward));
+  float moonDistance = length(view * moonDepth - moonDirection);
   float moonDisc = discMask(moonDistance, moonRadius);
   vec3 color = groundHorizon(ray, skyGradient(ray) + cityHorizonGlow(ray.y, cityNight));
   // Let scene geometry occlude the sun and moon instead of clipping them at eye level.

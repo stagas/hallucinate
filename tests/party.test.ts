@@ -11,7 +11,7 @@ import { buddha } from '../src/buddha.ts'
 import { accessories, characterAgeIndex, normalizePlayerStyle, streetLooks, validatePlayerStyle } from '../src/character-style.ts'
 import { C_CHAT, C_NICKNAME, decodeChatMessage, decodeNickname, encodeClientChat, S_CHAT, S_CHAT_HISTORY, S_NICKNAME } from '../src/chat-protocol.ts'
 import { berghainPlaybackRoute, type ClubPlayback } from '../src/club-playback.ts'
-import { crowdContact, crowdPacket, decodeNudge, encodeNudge, staffForBars } from '../src/crowd-motion.ts'
+import { crowdContact, staffForBars } from '../src/crowd-motion.ts'
 import { danceCount, danceFormat } from '../src/dance-assets.ts'
 import { createDancerBatch } from '../src/dancer-batch.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from '../src/door-protocol.ts'
@@ -301,11 +301,10 @@ test('both indoor bars offer the same 24 drinks from nearby shelf hits', () => {
 
 for (const first of [0, indoorDancerCount]) {
   const area = first ? 'outdoor' : 'indoor'
-  test(area + ' dancers yield sideways and sync to current and arriving guests', async () => {
-    // Start without displaced dancers from the previous test.
-    await stop()
-    await start()
+  test(area + ' dancers yield sideways only in the session that nudged them', () => {
     const dancers = partyDancers(), actor = dancers[first]
+    const other = partyDancers()[first]
+    expect(other.position).toEqual(actor.position)
     const [x, y, z] = actor.position
     let index = -1
     const contact = crowdContact(dancers, i => {
@@ -319,23 +318,8 @@ for (const first of [0, indoorDancerCount]) {
     expect(Math.hypot(player[0] - actor.position[0], player[2] - actor.position[2])).toBeGreaterThanOrEqual(.572)
     expect(index).toBe(first)
     expect(actor.position[0]).not.toBe(x)
-    const a = await joinRoom('Alice'), b = await joinRoom('Bee')
-    try {
-      a.socket.send(encodeClientMotion({ ...motion, x: sceneToProtocol(x), y: sceneToProtocol(z + .59) }))
-      const packet = encodeNudge(index, actor.position[0], actor.position[2])
-      a.socket.send(packet)
-      const update = decodeNudge(await b.take(crowdPacket))
-      expect(update).toEqual(decodeNudge(new DataView(packet.buffer)))
-      const c = await joinRoom('New')
-      try {
-        expect(decodeNudge(await c.take(crowdPacket))).toEqual(update)
-      } finally {
-        c.socket.close()
-      }
-    } finally {
-      a.socket.close()
-      b.socket.close()
-    }
+    expect(other.position).toEqual([x, y, z])
+    expect(partyDancers()[first].position).toEqual([x, y, z])
   })
 }
 

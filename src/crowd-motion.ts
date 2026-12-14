@@ -1,10 +1,10 @@
-import { createPlayer, indoorDancerCount, stageDancerCount } from './actors.ts'
+import { createPlayer } from './actors.ts'
 import { barCenters } from './bars.ts'
 import { characterSoleHeight, pedestrianWalkStride } from './character-data.ts'
 import { streetLooks } from './character-style.ts'
 import { kiosk, kioskTurn, pavilionFloor } from './courtyard.ts'
 import { smoothAngle } from './math.ts'
-import { onDanceFloor, openAirPlacement } from './open-air.ts'
+import { onDanceFloor } from './open-air.ts'
 import { collideRoom, obstacleRadius, overlapsPerson, sameLevel } from './room-collision.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { floorAt, inside } from './venue.ts'
@@ -17,7 +17,7 @@ export function staffForBars() {
   return stations().map(({ x, z }, i) => createPlayer(streetLooks[[6, 2, 7][i]].style, [x, crowdHeight(x, z), z], 200 + i))
 }
 
-// A bartender keeps a local nudge until the next walk to a shared station.
+// A bartender keeps a local nudge until the next walk to a station.
 const staffRoutes = new WeakMap<Player, { x: number; z: number; station: number; t: number; seconds: number }>()
 export function updateStaff(staff: Player[], seconds: number) {
   for (const [i, actor] of staff.entries()) {
@@ -68,27 +68,18 @@ function danceArea(x: number, z: number) {
 const surfaceStepHeight = .45
 
 // CityVibe's blocksPedestrianAt permits steps that separate an overlapping pair.
-function blockedByPedestrian(actors: Player[], actor: Player, x: number, y: number, z: number, gap = .57) {
+function blockedByPedestrian(actors: Player[], actor: Player, x: number, y: number, z: number) {
   const from = actor.position
   return actors.some(other => {
     if (other === actor) return false
     const p = other.position
     const distanceSq = (x - p[0]) ** 2 + (z - p[2]) ** 2
-    return Math.abs(y - p[1]) < .8 && distanceSq < gap ** 2 && distanceSq < (from[0] - p[0]) ** 2 + (from[2] - p[2]) ** 2
+    return Math.abs(y - p[1]) < .8 && distanceSq < .57 ** 2 && distanceSq < (from[0] - p[0]) ** 2 + (from[2] - p[2]) ** 2
   })
 }
 
 export function crowdHeight(x: number, z: number) {
   return floorAt(x, z) + characterSoleHeight
-}
-
-// Packets round both actors to centimeters. Allow for that rounding when
-// validating a step the sender already swept against its local obstacles.
-export function clearSpot(actors: Player[], actor: Player, x: number, z: number) {
-  const y = crowdHeight(x, z)
-  return (inside(x, z, .39) || danceArea(x, z)) && Math.abs(y - actor.position[1]) <= surfaceStepHeight
-    && floorAt(x, z, .3) <= y - characterSoleHeight + surfaceStepHeight
-    && !blockedByPedestrian(actors, actor, x, y, z, .555)
 }
 
 // CityVibe pedestrian-paths.ts, for the club's on-foot NPCs.
@@ -158,25 +149,4 @@ export function crowdContact(actors: Player[], nudged: (index: number) => void) 
       return sidestep
     }
   }
-}
-
-// Preserve centimetre precision even when the stage is moved far away.
-function nudgeOrigin(index: number) {
-  if (index < indoorDancerCount) return undefined
-  return index < indoorDancerCount + stageDancerCount ? openAirPlacement : kiosk
-}
-export const crowdPacket = 14
-export function encodeNudge(index: number, x: number, z: number) {
-  const bytes = new Uint8Array(6), view = new DataView(bytes.buffer)
-  bytes[0] = crowdPacket
-  bytes[1] = index
-  const origin = nudgeOrigin(index)
-  view.setInt16(2, Math.round((x - (origin?.x ?? 0)) * 100))
-  view.setInt16(4, Math.round((z - (origin?.z ?? 0)) * 100))
-  return bytes
-}
-export function decodeNudge(view: DataView) {
-  if (view.byteLength !== 6) throw new Error('Invalid crowd update')
-  const index = view.getUint8(1), origin = nudgeOrigin(index)
-  return { index, x: view.getInt16(2) / 100 + (origin?.x ?? 0), z: view.getInt16(4) / 100 + (origin?.z ?? 0) }
 }

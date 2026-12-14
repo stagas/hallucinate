@@ -2,14 +2,12 @@ import type { ServerWebSocket } from 'bun'
 import { resolve, sep } from 'node:path'
 import { berghainPlaybackResponse } from './server/berghain-playback.ts'
 import { chatHistory, saveChatMessage } from './server/chat-history.ts'
-import { partyDancers } from './src/actors.ts'
 import { hall } from './src/berghain.ts'
 import { buddha, onBuddhaLap } from './src/buddha.ts'
 import { characterSoleHeight } from './src/character-data.ts'
 import { normalizePlayerStyle, validatePlayerStyle } from './src/character-style.ts'
 import { C_CHAT, C_NICKNAME, decodeClientChat, encodeChatMessage, encodeNickname } from './src/chat-protocol.ts'
 import { berghainPlaybackRoute } from './src/club-playback.ts'
-import { clearSpot, crowdHeight, crowdPacket, decodeNudge, encodeNudge } from './src/crowd-motion.ts'
 import { danceCount } from './src/dance-assets.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from './src/door-protocol.ts'
 import {
@@ -36,8 +34,6 @@ type Session = {
   messages: number
   chats: number
 }
-const dancers = partyDancers()
-const displaced = new Set<number>()
 const doorPushes = new Map<number, { angle: number; stamp: number }>()
 const room = 'party'
 const members = new Map<number, Session>()
@@ -56,10 +52,6 @@ function join(ws: ServerWebSocket<Session>, state: SpawnPacket) {
   ws.sendBinary(encodeRoomState({ selfId: id, room: 0, players: Array.from(members.values()).flatMap(peer => peer.state ?? []) }))
   for (const peer of members.values()) if (peer.name) ws.sendBinary(encodeNickname(peer.id, peer.name))
   for (const message of chatHistory(room)) ws.sendBinary(encodeChatMessage(message, true))
-  for (const i of displaced) {
-    const [x, , z] = dancers[i].position
-    ws.sendBinary(encodeNudge(i, x, z))
-  }
   for (const [index, push] of doorPushes) {
     if (Date.now() - push.stamp < 850) ws.sendBinary(encodeDoorPush(index, push.angle))
   }
@@ -99,26 +91,6 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
       doorPushes.set(index, { angle, stamp: Date.now() })
       ws.publish(room, encodeDoorPush(index, angle))
     }
-    return
-  }
-  if (type === crowdPacket && state) {
-    const { index, x, z } = decodeNudge(view)
-    const actor = dancers[index]
-    if (!actor) throw new Error('Invalid dancer')
-    const p = actor.position
-    if (
-      Math.hypot(p[0] - x, p[2] - z) > 1 || Math.hypot(protocolToScene(state.x) - p[0], protocolToScene(state.y) - p[2]) > 1.6
-      || Math.abs(protocolToScene(state.height) - p[1]) > 1.8
-      || !clearSpot(dancers, actor, x, z)
-    ) {
-      ws.sendBinary(encodeNudge(index, p[0], p[2]))
-      return
-    }
-    p[0] = x
-    p[1] = crowdHeight(x, z)
-    p[2] = z
-    displaced.add(index)
-    ws.publish(room, encodeNudge(index, x, z))
     return
   }
   if (type !== C_MOTION) throw new Error('Unknown packet')

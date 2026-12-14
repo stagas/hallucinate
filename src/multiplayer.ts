@@ -12,7 +12,6 @@ import {
   S_CHAT_HISTORY,
   S_NICKNAME
 } from './chat-protocol.ts'
-import { crowdHeight, crowdPacket, decodeNudge, encodeNudge } from './crowd-motion.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from './door-protocol.ts'
 import { mix, smoothAngle } from './math.ts'
 import {
@@ -47,7 +46,7 @@ type Events = {
 type Peer = Player & { goal: Vec3; heading: number; moving: boolean; jump?: number }
 const motionInterval = 1000 / 15
 
-export function connect(local: Player, nickname: string, crowd: Player[], restored: boolean, events: Events, signal: AbortSignal) {
+export function connect(local: Player, nickname: string, restored: boolean, events: Events, signal: AbortSignal) {
   const peers = new Map<number, Peer>(), names = new Map<number, string>()
   const swings = anchors.map(createTreeSwing)
   const encode = createClientMotionEncoder()
@@ -56,18 +55,11 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
   let previous: MotionPacket | undefined
   let sentStyle = local.style
   let lastSent = 0
-  const pending = new Set<number>()
   const pushes = new Map<number, number>()
-  const initial = crowd.map(a => [...a.position])
 
   function send(stamp: number) {
     if (socket.readyState !== WebSocket.OPEN || stamp < next) return
     next = stamp + motionInterval
-    for (const i of pending) {
-      const [x, , z] = crowd[i].position
-      socket.send(encodeNudge(i, x, z))
-    }
-    pending.clear()
     for (const [index, angle] of pushes) socket.send(encodeDoorPush(index, angle))
     pushes.clear()
     const [x, y, z] = local.position
@@ -149,25 +141,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
           events.pushDoor(index, angle)
           return
         }
-        case crowdPacket: {
-          const { index, x, z } = decodeNudge(view)
-          const actor = crowd[index]
-          if (actor?.crowdDancer) {
-            actor.position[0] = x
-            actor.position[1] = crowdHeight(x, z)
-            actor.position[2] = z
-          }
-          return
-        }
         case S_ROOM_STATE: {
-          pending.clear()
-          crowd.forEach((a, i) => {
-            if (a.crowdDancer) {
-              a.position[0] = initial[i][0]
-              a.position[1] = initial[i][1]
-              a.position[2] = initial[i][2]
-            }
-          })
           const room = decodeRoomState(view)
           events.reset()
           self = room.selfId
@@ -239,9 +213,6 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
     swings,
     pushDoor(index: number, angle: number) {
       if (self) pushes.set(index, angle)
-    },
-    nudge(index: number) {
-      pending.add(index)
     },
     get self() {
       return self

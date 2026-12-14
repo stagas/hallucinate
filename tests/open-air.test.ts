@@ -1,24 +1,31 @@
 import { expect, test } from 'bun:test'
-import { createCrowd, partyDancers } from '../src/actors.ts'
+import { createCrowd, stageDancerCount } from '../src/actors.ts'
 import { outsideMusic } from '../src/berghain-video.ts'
 import { doorX } from '../src/berghain.ts'
 import { characterSoleHeight } from '../src/character-data.ts'
 import { sweepBuilding } from '../src/entrance-camera.ts'
-import { deckHeight, onDanceFloor, openAirScreen, stageLocal, stagePoint, stageYaw } from '../src/open-air.ts'
+import { danceFan, deckHeight, onDanceFloor, openAirScreen, stageLocal, stagePoint, stageYaw } from '../src/open-air.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import { floorAt, walkable } from '../src/venue.ts'
 
-test('outdoor dancers are deterministic, face the second screen and fit in the nudge packet', () => {
+test('outdoor dancers start in the same fan facing the screen in every session', () => {
   const crowd = createCrowd(true)
-  expect(crowd.length).toBe(88)
-  expect(partyDancers().length).toBeLessThanOrEqual(256)
-  expect(crowd.map(a => a.position)).toEqual(createCrowd(true).map(a => a.position))
+  expect(crowd).toHaveLength(stageDancerCount)
+  const layout = (actors: typeof crowd) => actors.map(({ position, turn, style, idleClipIndex }) => ({ position, turn, style, idleClipIndex }))
+  expect(layout(crowd)).toEqual(layout(createCrowd(true)))
+  const sectors = [0, 0, 0, 0, 0, 0]
   for (const { position: [x, , z], turn } of crowd) {
+    const [u, v] = stageLocal(x, z)
+    const angle = Math.atan2(u, v - danceFan.origin)
+    sectors[Math.floor((angle / Math.PI + .5) * sectors.length)]++
     expect(onDanceFloor(x, z)).toBeTrue()
+    expect(Math.hypot(u, v - danceFan.origin)).toBeLessThan(danceFan.radius)
     expect(walkable(x, z)).toBeTrue()
     expect(floorAt(x, z)).toBe(0)
     expect(Math.cos(turn - stageYaw)).toBeLessThan(0)
   }
+  expect(Math.min(...sectors)).toBeGreaterThan(12)
+  expect(Math.abs(sectors.slice(0, 3).reduce((a, b) => a + b) - crowd.length / 2)).toBeLessThan(5)
 })
 
 test('music switches at the door and stays outdoors at any distance', () => {
