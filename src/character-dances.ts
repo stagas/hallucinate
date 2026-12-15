@@ -9,7 +9,8 @@ const sharedClips: (WeakRef<Int16Array> | undefined)[] = new Array(clipCount + 1
 const downloads = new Map<number, { controller: AbortController; clip: Promise<Int16Array>; users: number }>()
 
 async function downloadClip(index: number, signal: AbortSignal, priority: RequestPriority) {
-  const path = danceFormat.path(index)
+  // The first deployment cached HTML at the unversioned request URLs.
+  const path = danceFormat.path(index) + '?party=1'
   const request = import.meta.env.DEV ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : signal
   const response = await fetch(path, { signal: request, cache: 'no-cache', priority })
   if (!response.ok) throw new Error(`Dance clip download failed for ${path}: ${response.status}`)

@@ -44,10 +44,11 @@ jobs:
               --exclude '.github/' \
               --exclude 'node_modules/' \
               --exclude 'storage/' \
-              --exclude 'data/' \
+              --exclude '/data/' \
               --exclude '.env' \
               -e "ssh -p ${SSH_PORT:-22}" \
               ./ "$SSH_USER@$SSH_HOST:$REMOTE_PATH"
+            sha256sum dist/data/*.bin.gz | ssh -p "${SSH_PORT:-22}" "$SSH_USER@$SSH_HOST" "cd \"$REMOTE_PATH\" && sha256sum -c -"
 
       - name: Restart and check Party
         env:
