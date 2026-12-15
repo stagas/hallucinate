@@ -1,3 +1,4 @@
+import { placed } from './layout.ts'
 import { partyDancers } from './actors.ts'
 import { ballInterval, ballRadius as r, type BallState as Ball, initialBallPositions, separateBall } from './beach-balls.ts'
 import { hall } from './berghain.ts'
@@ -9,6 +10,7 @@ import { stageBoxes, stageFrame, stagePoint } from './open-air.ts'
 import { rock } from './rock.ts'
 import { anchors } from './tree-swing.ts'
 import type { Player, Point } from './types.ts'
+import { indoors } from './venue.ts'
 import { washroom } from './washroom.ts'
 import { roundProps } from './yard-obstacles.ts'
 
@@ -52,9 +54,9 @@ function add(shape: Box | Cylinder, grid = scenery, remove = false) {
 
 // Keep the balls outside the two buildings, even while the doors are swinging.
 add({ x: 0, z: -hall.depth / 2, w: hall.width / 2 + .13, d: hall.depth / 2 + .13, top: hall.height })
-add({ x: washroom.x, z: washroom.z, w: washroom.half, d: washroom.depth, top: washroom.ceiling + .3 })
+add({ ...placed.wc, w: washroom.half, d: washroom.depth, top: washroom.ceiling + .3 })
 for (const shape of yardSolids) add(shape)
-add({ x: kiosk.x + kiosk.depth / 2, z: kiosk.z, w: kiosk.depth / 2, d: kiosk.half, bottom: kiosk.eaves, top: kiosk.peak })
+add({ ...placed.bar, w: kiosk.half, d: kiosk.depth / 2, bottom: kiosk.eaves, top: kiosk.peak })
 for (const group of seatingGroups) for (const piece of group.furniture) add(piece)
 for (const { u, v, w, d, top } of stageBoxes) {
   const [x, , z] = stagePoint(u, 0, v)
@@ -68,7 +70,7 @@ export function createBallGrid(dancers: readonly Player[]) {
   const grid: Grid = new Map()
   for (const [key, shapes] of scenery) grid.set(key, shapes.slice())
   const bodies = dancers.map(({ position: [x, y, z], crowdDancer }, dancer) => {
-    if (!crowdDancer || z <= 0) return
+    if (!crowdDancer || indoors(x, z)) return
     const body = { x, z, radius: .32, top: y + 1.65, dancer }
     add(body, grid)
     return body

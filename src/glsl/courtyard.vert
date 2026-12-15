@@ -33,11 +33,9 @@ void main(){
   if(kind==25){
     if(stallState[int(level)].z>.5)tint=vec3(.95,.015,.04);
     kind=6;
-    gl_Position=viewProjection*vec4(origin+p,1.);
-    return;
   }
   if(kind==24)p.y+=.006*uv.y*sin(uv.x*3.-elapsed*10.);
-  if((kind==6 || kind==12) && level>0.){
+  if((marker==6. || kind==12) && level>0.){
     tint=clubFixtureColor(level)*(kind==12 ? 1.65 : 1.);
   }
   if(kind==17){

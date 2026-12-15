@@ -5,6 +5,7 @@ import vertex from './glsl/grass.vert'
 import type { buildGrassField } from './grass-field.ts'
 import type { buildIsland } from './island-mesh.ts'
 import { beachWidth, shoreDistance } from './island.ts'
+import { placed, preview } from './layout.ts'
 import { seededRandom } from './math.ts'
 import type { Point, Vec3 } from './types.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
@@ -81,7 +82,9 @@ export function visiblePatches(camera: CameraMatrix, eye: Vec3, reach: number, o
 }
 
 export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgram, signal: AbortSignal) {
-  const worker = new Worker(new URL('./grass-worker.ts', import.meta.url), { type: 'module' })
+  const createWorker = () => new Worker(new URL('./grass-worker.ts', import.meta.url), { type: 'module' })
+  const worker = createWorker()
+  worker.postMessage(null)
   const terrain = new Promise<{ field: ReturnType<typeof buildGrassField>; mesh: ReturnType<typeof buildIsland> }>((resolve, reject) => {
     worker.onmessage = event => resolve(event.data)
     worker.onerror = event => reject(new Error(event.message))
@@ -133,6 +136,33 @@ export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgr
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
 
+  // Repaint shadows and worn paths off-thread after a drag settles. Ignore
+  // stale replies and restore the original texture immediately when the draft is cleared.
+  let shown = placed, pending: Uint8Array | undefined
+  let bake: Worker | undefined, timer = 0
+  function cancelBake() {
+    clearTimeout(timer)
+    bake?.terminate()
+    bake = undefined
+  }
+  signal.addEventListener('abort', cancelBake, { once: true })
+  function updateLighting() {
+    const sites = shown = preview
+    cancelBake()
+    pending = undefined
+    if (sites === placed) pending = map
+    else timer = window.setTimeout(() => {
+      bake = createWorker()
+      bake.onmessage = event => {
+        if (shown === sites) {
+          pending = event.data
+          cancelBake()
+        }
+      }
+      bake.postMessage({ tile, sites })
+    }, 140)
+  }
+
   // Only the eye and frustum choose the visible tiles. Wind and trampling
   // remain live in the shader, even with no instance uploads.
   const lastPlanes = new Float64Array(24)
@@ -140,6 +170,11 @@ export async function createGrass(gl: WebGL2RenderingContext, ground: WebGLProgr
   function grass(camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3) {
     gl.activeTexture(gl.TEXTURE2)
     gl.bindTexture(gl.TEXTURE_2D, lighting)
+    if (preview !== shown) updateLighting()
+    if (pending) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pending)
+      pending = undefined
+    }
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, surface)
     gl.activeTexture(gl.TEXTURE0)

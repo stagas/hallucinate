@@ -1,8 +1,9 @@
+import { placed } from './layout.ts'
 import { buddha } from './buddha.ts'
 import { tree } from './tree-site.ts'
 import type { Vec3 } from './types.ts'
 
-export const bonfire = { x: 39.3, z: 22.5, radius: 1.06, height: .76, paving: 2.24, step: .045 }
+export const bonfire = { ...placed.fireLounge, radius: 1.06, height: .76, paving: 2.24, step: .045 }
 export const roundProps = [{ ...tree, height: 5 * tree.scale }, buddha, bonfire]
 type RoundProp = { x: number; z: number; radius: number; height: number }
 

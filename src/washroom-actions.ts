@@ -1,3 +1,4 @@
+import { local as roomLocal } from './layout.ts'
 import { characterSoleHeight } from './character-data.ts'
 import { prompts } from './interaction-prompt.ts'
 import type { Player, Vec3 } from './types.ts'
@@ -102,13 +103,13 @@ export function createWashroomActions(
       if (fixture.kind === 'tap') {
         p[0] = fixture.beside.x
         p[2] = fixture.beside.z
-        local.turn = Math.PI / 2
+        local.turn = washroom.turn + Math.PI / 2
         start(fixture, local)
       } else if (occupied(fixture)) {
         return true
       } else if (used === fixture) {
         stand()
-        local.turn = Math.PI
+        local.turn = washroom.turn + Math.PI
         used = undefined
         start(fixture, local)
       } else {
@@ -116,7 +117,7 @@ export function createWashroomActions(
         p[0] = fixture.seat[0]
         p[1] = fixture.seat[1]
         p[2] = fixture.seat[2]
-        local.turn = 0
+        local.turn = washroom.turn
         local.seated = true
         local.seatPose = 'chair'
       }
@@ -156,13 +157,15 @@ export function createWashroomActions(
       const [x, y, z] = local.position
       // Look along the trough toward the tiled wall, keeping the open porch
       // behind the eye so the garden can be culled at every tap.
-      const reach = Math.min(1.67, washroom.z + washroom.depth - z - .25)
-      eye[0] = x - (reach < 1.5 ? 1.27 : .94)
+      const { c, s, depth } = washroom
+      const reach = Math.min(1.67, depth - roomLocal(washroom, x, z)[1] - .25)
+      const side = reach < 1.5 ? 1.27 : .94
+      eye[0] = x - c * side + s * reach
       eye[1] = y + 2.12
-      eye[2] = z + reach
-      target[0] = x + .24
+      eye[2] = z + s * side + c * reach
+      target[0] = x + c * .24
       target[1] = y + 1.11
-      target[2] = z
+      target[2] = z - s * .24
     }
   }
 }

@@ -1,3 +1,4 @@
+import { hall } from './berghain.ts'
 import { counterZ, kiosk, kioskLocal, kioskMenuZ, kioskTiles, menuSize } from './courtyard.ts'
 import type { Vec3 } from './types.ts'
 
@@ -33,11 +34,11 @@ export const barTiles: { x: number; y: number; index: number }[] = []
 export const barCenters: number[] = []
 
 export function pickDrink(eye: Vec3, ray: Vec3, player: Vec3) {
-  const outside = player[2] > 0
+  const outside = player[2] > 0 || Math.abs(player[0]) > hall.width / 2 || player[2] < -hall.depth
   if (outside) {
     player = kioskLocal(player)
     eye = kioskLocal(eye)
-    ray = [ray[2], ray[1], -ray[0]]
+    ray = [kiosk.c * ray[0] - kiosk.s * ray[2], ray[1], kiosk.s * ray[0] + kiosk.c * ray[2]]
   }
   const plane = outside ? kioskMenuZ : tileZ
   const counter = outside ? counterZ - .425 : -2.83

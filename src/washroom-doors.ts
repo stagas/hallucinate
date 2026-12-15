@@ -1,3 +1,4 @@
+import { local } from './layout.ts'
 import { createSwingDoorPhysics, type DoorObstacle } from './swing-doors.ts'
 import type { Player, Vec3 } from './types.ts'
 import { stallAt, stallFront, stalls, washroom } from './washroom.ts'
@@ -22,7 +23,7 @@ export function createStallDoors(position: Vec3, send?: (index: number, angle: n
       }
     },
     obstacles(x: number, z: number) {
-      if (Math.abs(position[2] - washroom.z - stallFront) > 2.7) return
+      if (Math.abs(local(washroom, position[0], position[2])[1] - stallFront) > 2.7) return
       const next: Vec3 = [x, position[1], z]
       obstacles.length = 0
       for (const door of hinges) obstacles.push(...door.obstacles(position, next))

@@ -1,13 +1,12 @@
 import { characterSoleHeight } from './character-data.ts'
-import { openAirPlacement } from './open-air.ts'
 import { branch, rotateTree, tree } from './tree-site.ts'
 import type { Player, Vec3 } from './types.ts'
 
 // Each axle follows the segment between joints three and four of a low bough.
-function anchor(x: number, z: number, height: number, branchTurn: number, slope: number) {
+function anchor(x: number, z: number, height: number, branchTurn: number, slope: number, seatTurn = branchTurn) {
   const [dx, dz] = rotateTree(x, z)
   const pivot = height * tree.scale
-  const turn = Math.atan2(openAirPlacement.x - tree.x - dx, openAirPlacement.z - tree.z - dz)
+  const turn = tree.yaw + seatTurn
   const mountingAngle = tree.yaw + branchTurn - turn
   const sin = Math.sin(turn), cos = Math.cos(turn)
   const step = dx * cos - dz * sin > 0 ? .86 : -.86
@@ -16,7 +15,9 @@ function anchor(x: number, z: number, height: number, branchTurn: number, slope:
 }
 
 export const swing = anchor(branch.x, branch.z, 5.84, branch.turn, .205)
-export const anchors = [swing, anchor(-3.2255, 4.698, 5.229, Math.atan2(1.392, .803), -.142)]
+// Both seats keep their original, stage-facing mount angles relative to the trunk.
+const oppositeSeatTurn = 1.591484016726982
+export const anchors = [swing, anchor(-3.2255, 4.698, 5.229, Math.atan2(1.392, .803), -.142, oppositeSeatTurn)]
 export const besideSwing = swing.beside
 const amplitude = .49
 

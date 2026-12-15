@@ -1,9 +1,10 @@
+import { placed, preview } from './layout.ts'
 import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import fragment from './glsl/tree.frag'
 import vertex from './glsl/tree.vert'
 import { seededRandom } from './math.ts'
 import type { growTree } from './tree-geometry.ts'
-import { rotateTree, tree, uplights } from './tree-site.ts'
+import { tree, uplights } from './tree-site.ts'
 import { anchors } from './tree-swing.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
 
@@ -61,10 +62,11 @@ function leaves() {
   return canvas
 }
 
-export function treeUniforms(gl: WebGL2RenderingContext, program: WebGLProgram) {
+export function treeUniforms(gl: WebGL2RenderingContext, program: WebGLProgram, site = placed.tree) {
   gl.uniform1f(programUniformLocation(gl, program, 'treeScale'), tree.scale)
-  gl.uniform2f(programUniformLocation(gl, program, 'treeOrigin'), tree.x, tree.z)
-  gl.uniform2fv(programUniformLocation(gl, program, 'uplights'), uplights.flatMap(([x, z]) => rotateTree(x, z)))
+  gl.uniform2f(programUniformLocation(gl, program, 'treeOrigin'), site.x, site.z)
+  gl.uniform2fv(programUniformLocation(gl, program, 'uplights'), uplights.flatMap(([x, z]) =>
+    [tree.scale * (site.c * x + site.s * z), tree.scale * (site.c * z - site.s * x)]))
 }
 
 export function createTree(gl: WebGL2RenderingContext, signal: AbortSignal) {
@@ -102,16 +104,30 @@ export function createTree(gl: WebGL2RenderingContext, signal: AbortSignal) {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
     gl.bindVertexArray(null)
     const count = indices.length
+    const moved = new Float32Array(16)
     return (camera: CameraMatrix, swings: readonly { angle: number }[]) => {
+      const { x, z, turn } = preview.tree
       const r = 18 * tree.scale
-      if (!boundsInFrustum(camera.frustum, tree.x - r, 0, tree.z - r, tree.x + r, 22 * tree.scale, tree.z + r)) return
+      if (!boundsInFrustum(camera.frustum, x - r, 0, z - r, x + r, 22 * tree.scale, z + r)) return
       gl.useProgram(program)
       for (let i = 0; i < swings.length; i++) {
         rotations[i * 2] = Math.cos(swings[i].angle)
         rotations[i * 2 + 1] = Math.sin(swings[i].angle)
       }
       gl.uniform2fv(rotation, rotations)
-      gl.uniformMatrix4fv(matrix, false, camera.viewProjection)
+      // Leaves, lamps and moving swings share a world-space mesh. Compose
+      // the draft transform once per draw without regenerating the tree.
+      const vp = camera.viewProjection
+      if (preview.tree !== placed.tree) {
+        const c = Math.cos(turn - tree.yaw), s = Math.sin(turn - tree.yaw)
+        for (let i = 0; i < 4; i++) {
+          moved[i] = vp[i] * c - vp[i + 8] * s
+          moved[i + 4] = vp[i + 4]
+          moved[i + 8] = vp[i] * s + vp[i + 8] * c
+          moved[i + 12] = vp[i + 12] + vp[i] * x + vp[i + 8] * z - moved[i] * tree.x - moved[i + 8] * tree.z
+        }
+      }
+      gl.uniformMatrix4fv(matrix, false, preview.tree === placed.tree ? vp : moved)
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, blades)
       gl.activeTexture(gl.TEXTURE0)

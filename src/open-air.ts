@@ -54,11 +54,13 @@ function solid(u: number, v: number, width: number, depth: number, top: number) 
     const [x, , z] = stagePoint(u + du, 0, v + dv)
     return [x, z]
   })
-  stageBoxes.push({ u, v, w, d, top, edges })
+  const box = { u, v, w, d, top, edges }
+  stageBoxes.push(box)
+  return box
 }
 solid(0, 1.5, 33, 7, deckHeight)
 for (let i = 0; i < 3; i++) solid(0, deckFront + .25 + i * .5, 7.5, .5, deckHeight * (3 - i) / 4)
-solid(0, -.55, 20.2, 1, top + .32)
+export const stageScreenBox = solid(0, -.55, 20.2, 1, top + .32)
 for (const side of [-1, 1]) {
   solid(10.75 * side, 0, 1.3, 1.6, 15.4)
   solid(15.3 * side, .65, 1.5, 1.6, 11.6)

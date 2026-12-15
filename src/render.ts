@@ -17,7 +17,8 @@ import { type CharacterInput, type CharacterPreviewItem, createPartyDraw } from 
 import { drawCharacterBoxes, drawCharacterHair, uploadFloatBuffer } from './character-gpu.ts'
 import { createHairRenderMesh, updateHairInstances } from './character-hair.ts'
 import { createCourtyard } from './courtyard-render.ts'
-import { kiosk } from './courtyard.ts'
+import { onDeck } from './courtyard.ts'
+import { local, placed, preview, world } from './layout.ts'
 import { danceCount } from './dance-assets.ts'
 import { createDancerBuffer, type DancerBatch } from './dancer-batch.ts'
 import { createExterior } from './exterior.ts'
@@ -41,7 +42,6 @@ import { setupCharacterBoxArray, setupVertexArray } from './vertex-array-setup.t
 import type { WaterRuns } from './washroom-actions.ts'
 import type { createStallDoors } from './washroom-doors.ts'
 import { inWashroom, washroom } from './washroom.ts'
-import { bonfire } from './yard-obstacles.ts'
 import { createCharacterBoxGeometry, createProgram, createSceneContext, programUniformLocation } from './webgl.ts'
 
 export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSignal) {
@@ -89,7 +89,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, menuArtwork(drinks, 6, 4))
   gl.generateMipmap(gl.TEXTURE_2D)
   const courtyard = createCourtyard(gl, menu, effects.texture, signal)
-  const fireLamp = new Float32Array([bonfire.x, bonfire.z, 1])
+  const fireLamp = new Float32Array(3)
   const roomArray = gl.createVertexArray()
   setupVertexArray({ gl, array: roomArray, buffer: gl.createBuffer(), data: interior, stride: 44, usage: gl.STATIC_DRAW })
   const stage = pass(stageVertex, stageFragment)
@@ -98,11 +98,32 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   for (const shader of [stage, body, hairPass]) {
     gl.useProgram(shader.program)
     gl.uniform4f(shader.uniform('stageFrame'), ...stageFrame)
-    if (shader !== stage) {
-      treeUniforms(gl, shader.program)
-      gl.uniform2f(shader.uniform('washroomCenter'), washroom.x, washroom.z)
-      gl.uniform2f(shader.uniform('kioskCenter'), kiosk.x + kiosk.depth / 2, kiosk.z)
+  }
+  let lightsLayout = preview
+  function placeLights() {
+    lightsLayout = preview
+    const { bar, wc, tree, fireLounge } = preview
+    fireLamp[0] = fireLounge.x
+    fireLamp[1] = fireLounge.z
+    for (const shader of [body, hairPass]) {
+      gl.useProgram(shader.program)
+      treeUniforms(gl, shader.program, tree)
+      gl.uniform4f(shader.uniform('washroomFrame'), wc.x, wc.z, wc.c, wc.s)
+      gl.uniform4f(shader.uniform('kioskFrame'), bar.x, bar.z, bar.c, bar.s)
     }
+  }
+  placeLights()
+  const draftGuests = new WeakMap<Player, Player>()
+  function previewGuest(actor: Player) {
+    if (!onDeck(placed.bar, actor.position[0], actor.position[2])) return actor
+    const [u, v] = local(placed.bar, actor.position[0], actor.position[2])
+    let guest = draftGuests.get(actor)
+    if (!guest) draftGuests.set(actor, guest = { ...actor })
+    const [x, z] = world(preview.bar, u, v)
+    Object.assign(guest, actor)
+    guest.position = [x, actor.position[1], z]
+    guest.turn += preview.bar.turn - placed.bar.turn
+    return guest
   }
   gl.useProgram(stage.program)
   gl.uniform3f(stage.uniform('screen'), openAirScreen.half, openAirScreen.bottom, openAirScreen.top)
@@ -229,10 +250,13 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       water: WaterRuns
     ) {
       const { viewProjection: matrix, frustum } = camera
+      if (lightsLayout !== preview) placeLights()
       // When the porch is outside the frustum, the opaque walls hide the entire garden.
       const { x: wx, z: wz, opening, depth, ceiling, floor } = washroom
-      const inWC = inWashroom(eye[0], eye[2], -.05) && eye[1] < floor + ceiling
-      const enclosed = inWC && !boundsInFrustum(frustum, wx - opening, floor, wz + depth, wx + opening, floor + 2.65, wz + depth + .2)
+      const inWC = preview === placed && inWashroom(eye[0], eye[2], -.05) && eye[1] < floor + ceiling
+      const porchX = wx + washroom.s * (depth + .1), porchZ = wz + washroom.c * (depth + .1)
+      const w = Math.abs(washroom.c) * opening + .1, d = Math.abs(washroom.s) * opening + .1
+      const enclosed = inWC && !boundsInFrustum(frustum, porchX - w, floor, porchZ - d, porchX + w, floor + 2.65, porchZ + d)
       const showRoom = !enclosed && (!outside || throughDoor)
       const { x, z } = openAirPlacement
       const showStage = !enclosed && (outside || throughDoor) && boundsInFrustum(frustum, x - 54, 0, z - 54, x + 54, 40, z + 54)
@@ -240,7 +264,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       function include(actor: Player) {
         const [x, y, z] = actor.position
         if (enclosed && !inWashroom(x, z, .6)) return
-        if (inWC && z > wz + depth + 1.65) {
+        if (inWC && !washroom.turn && z > wz + depth + 1.65) {
           // A distant actor has to fit through the doorway's sight lines.
           const near = wz + depth - eye[2], far = z - eye[2]
           const side = (eye[0] - wx) * (far - near) + (x - wx) * near
@@ -255,7 +279,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       }
       if (!enclosed) {
         for (const actor of crowd) {
-          if (indoors(actor.position[0], actor.position[2]) ? showRoom : outside || throughDoor) include(actor)
+          if (indoors(actor.position[0], actor.position[2]) ? showRoom : outside || throughDoor) {
+            include(preview.bar === placed.bar ? actor : previewGuest(actor))
+          }
         }
       }
       gl.viewport(0, 0, canvas.width, canvas.height)

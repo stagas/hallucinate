@@ -1,8 +1,7 @@
-import { doorX } from './berghain.ts'
+import { placed } from './layout.ts'
 import type { Vec3 } from './types.ts'
 
-const x = 39.5, z = 37.1
-const turn = Math.atan2(doorX - x, -z)
+const { x, z, turn } = placed.statue
 const sin = Math.sin(turn), cos = Math.cos(turn)
 const scale = 1.5
 const radius = 1.05 * scale

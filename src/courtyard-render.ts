@@ -1,7 +1,7 @@
 import { passes } from './render-passes.ts'
 import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import type { buildCourtyard } from './courtyard-mesh.ts'
-import { menuSize } from './courtyard.ts'
+import { kiosk, menuSize, onDeck } from './courtyard.ts'
 import fragment from './glsl/courtyard.frag'
 import vertex from './glsl/courtyard.vert'
 import { seededRandom } from './math.ts'
@@ -10,7 +10,7 @@ import { setupVertexArray } from './vertex-array-setup.ts'
 import type { WaterRuns } from './washroom-actions.ts'
 import type { createStallDoors } from './washroom-doors.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
-import { bonfire } from './yard-obstacles.ts'
+import { local, placed, preview, world } from './layout.ts'
 
 export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTexture | null, grain: WebGLTexture | null, signal: AbortSignal) {
   const worker = new Worker(new URL('./courtyard-worker.ts', import.meta.url), { type: 'module' })
@@ -43,7 +43,7 @@ export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTex
   const visible: typeof batches = []
   const origin = u('origin'), rotation = u('rotation')
   const stallState = u('stallState[0]'), elapsed = u('elapsed')
-  let distant = false
+  let drawn = placed, distant = false
   return (
     camera: CameraMatrix,
     eye: Vec3,
@@ -54,6 +54,19 @@ export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTex
     water: WaterRuns,
     enclosed: boolean
   ) => {
+    if (drawn !== preview) {
+      for (const { id, center, rotation } of batches) {
+        const site = preview[id]
+        center[0] = site.x
+        center[2] = site.z
+        if (id === 'bar') [center[0], center[2]] = world(site, 0, kiosk.depth / 2)
+        if (id.endsWith('Lounge') && id !== 'fireLounge') center[1] = onDeck(preview.bar, site.x, site.z) ? kiosk.deck : 0
+        rotation[0] = site.c
+        rotation[1] = site.s
+      }
+      drawn = preview
+    }
+    const bonfire = preview.fireLounge
     visible.length = 0
     gl.useProgram(program)
     gl.uniformMatrix4fv(u('viewProjection'), false, camera.viewProjection)
@@ -86,10 +99,11 @@ export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTex
       gl.drawArrays(gl.TRIANGLES, first, count)
     }
     if (passes.water) for (const [fixture, run] of water) {
-      const [x, y, z] = fixture.outlet
+      const y = fixture.outlet[1]
+      const [x, z] = world(preview.wc, ...local(placed.wc, fixture.outlet[0], fixture.outlet[2]))
       if (!boundsInFrustum(camera.frustum, x - .2, y - .01, z - .25, x + .2, y + .26, z + .25)) continue
-      gl.uniform2f(rotation, 1, 0)
-      gl.uniform3fv(origin, fixture.outlet)
+      gl.uniform2f(rotation, preview.wc.c, preview.wc.s)
+      gl.uniform3f(origin, x, y, z)
       gl.uniform1f(elapsed, run.elapsed)
       gl.drawArrays(gl.TRIANGLE_STRIP, waterFirst + (fixture.kind === 'tap' ? 66 : 0), 66)
     }

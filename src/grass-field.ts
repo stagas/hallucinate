@@ -3,10 +3,11 @@ import { buddha } from './buddha.ts'
 import { wallDepth } from './club-facade.ts'
 import { fireLounge, kiosk, lounges, rugHalf } from './courtyard.ts'
 import { danceWear, footpathMap } from './grass-paths.ts'
+import { local, placed } from './layout.ts'
 import { clamp, seededRandom, smoothstep } from './math.ts'
 import { deckHeight, stageBoxes, stageDistanceSq, stageLocal, stagePoint } from './open-air.ts'
 import { rock } from './rock.ts'
-import { rotateTree, tree, uplights } from './tree-site.ts'
+import { tree, uplights } from './tree-site.ts'
 import { washroom } from './washroom.ts'
 import { bonfire } from './yard-obstacles.ts'
 
@@ -58,25 +59,27 @@ function boxGap(u: number, v: number) {
   return u > 0 && v > 0 ? Math.sqrt(u * u + v * v) : Math.max(u, v)
 }
 
-function courtyardMap(tile: Uint8Array) {
+export function courtyardMap(tile: Uint8Array, sites = placed) {
   const stage = stageBoxes.filter(box => box.top <= deckHeight)
   const [poolX, , poolZ] = stagePoint(0, 0, 8)
-  const paths = footpathMap(width, height, texelsPerMeter)
+  const paths = footpathMap(width, height, texelsPerMeter, sites)
   const data = new Uint8ClampedArray(width * height * 4)
-  const rugs = lounges.filter(l => !l.y).map(l => ({ x: l.x, z: l.z, c: Math.cos(l.turns[0]), s: Math.sin(l.turns[0]) }))
-  const lamps = uplights.map(([x, z]) => rotateTree(x, z))
+  const rugs = lounges.map(l => sites[l.id])
+  const { tree: trunk, fireLounge: fire, statue } = sites
+  const lamps = uplights.map(([x, z]) => [tree.scale * (trunk.c * x + trunk.s * z), tree.scale * (trunk.c * z - trunk.s * x)])
   for (let j = 0; j < height; j++) {
     const z = (j + .5 - height / 2) / texelsPerMeter
     for (let i = 0; i < width; i++) {
       const x = (i + .5 - width / 2) / texelsPerMeter
       const wall = boxGap(Math.abs(x) - hall.width / 2, Math.max(z, -z - hall.depth)) - wallDepth
-      const bar = boxGap(Math.max(kiosk.x - x, x - kiosk.x - kiosk.depth), Math.abs(z - kiosk.z) - kiosk.half)
-      const statue = Math.sqrt((x - buddha.x) ** 2 + (z - buddha.z) ** 2) - buddha.radius
-      const wc = boxGap(Math.abs(x - washroom.x) - washroom.half - .2, Math.abs(z - washroom.z - .54) - washroom.depth - .74)
-      const dx = x - tree.x, dz = z - tree.z, root = Math.sqrt(dx * dx + dz * dz)
+      const [bu, bv] = local(sites.bar, x, z), [wu, wv] = local(sites.wc, x, z)
+      const bar = boxGap(Math.abs(bu) - kiosk.half, Math.abs(bv) - kiosk.depth / 2)
+      const statueGap = Math.sqrt((x - statue.x) ** 2 + (z - statue.z) ** 2) - buddha.radius
+      const wc = boxGap(Math.abs(wu) - washroom.half - .2, Math.abs(wv - .54) - washroom.depth - .74)
+      const dx = x - trunk.x, dz = z - trunk.z, root = Math.sqrt(dx * dx + dz * dz)
       // Share the bar's warm grass tint at the statue, rock and carpets.
-      const stone = Math.sqrt((x - rock.x) ** 2 + (z - rock.z) ** 2) - rock.radius
-      let warmGap = Math.min(bar, statue, stone)
+      const stone = Math.sqrt((x - sites.rock.x) ** 2 + (z - sites.rock.z) ** 2) - rock.radius
+      let warmGap = Math.min(bar, statueGap, stone)
       for (const rug of rugs) {
         const u = x - rug.x, v = z - rug.z
         warmGap = Math.min(warmGap, boxGap(Math.abs(u * rug.c - v * rug.s) - rugHalf, Math.abs(u * rug.s + v * rug.c) - rugHalf))
@@ -88,13 +91,13 @@ function courtyardMap(tile: Uint8Array) {
         const [u, v] = stageLocal(x, z)
         for (const box of stage) gap = Math.min(gap, boxGap(Math.abs(u - box.u) - box.w, Math.abs(v - box.v) - box.d))
       }
-      const fx = x - bonfire.x, fz = z - bonfire.z, fireD2 = fx * fx + fz * fz
+      const fx = x - fire.x, fz = z - fire.z, fireD2 = fx * fx + fz * fz
       let firelight = 0
       if (fireD2 < 49) {
         const d = Math.sqrt(fireD2)
-        // The couches sit on the diagonals. Fold their footprints into one quadrant.
-        const u = Math.abs(fx), v = Math.abs(fz)
-        const seat = boxGap(Math.abs(u - v) * Math.SQRT1_2 - 1.48, Math.abs((u + v) * Math.SQRT1_2 - fireLounge.sofaRadius) - .52)
+        // Fold the four rotated couch footprints onto one axis.
+        const u = Math.abs(fx * fire.c - fz * fire.s), v = Math.abs(fx * fire.s + fz * fire.c)
+        const seat = boxGap(Math.min(u, v) - 1.48, Math.abs(Math.max(u, v) - fireLounge.sofaRadius) - .52)
         gap = Math.min(gap, d - bonfire.paving, seat)
         firelight = 115 * (1 - smoothstep(1, 6, d)) * smoothstep(-.2, .7, seat)
       }
@@ -126,7 +129,7 @@ function courtyardMap(tile: Uint8Array) {
       let g = 60 + stems * (25 - 6 * dry) + amber * .68 - 255 * .015 * pool
       let b = 44 + stems * (9 - 5 * dry) + amber * .35 + 255 * .12 * pool
       if (wc < 4) {
-        const light = 62 * Math.exp(-.32 * ((x - washroom.x) ** 2 + (z - washroom.z - washroom.depth - 1) ** 2))
+        const light = 62 * Math.exp(-.32 * (wu ** 2 + (wv - washroom.depth - 1) ** 2))
         g += light
         b += light * .93
       }

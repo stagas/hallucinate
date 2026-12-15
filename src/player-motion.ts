@@ -1,3 +1,4 @@
+import { local } from './layout.ts'
 import { ballClearanceSq, type VisibleBall } from './beach-balls.ts'
 import { doorX, hall } from './berghain.ts'
 import { characterHeight, characterSoleHeight } from './character-data.ts'
@@ -30,7 +31,7 @@ export function createPlayerMotion(
   }
   function headroom(x: number, z: number) {
     if (underLintel(x, z)) return hall.doorHeight
-    if (inWashroom(x, z, .24)) return washroom.floor + (z > washroom.z + washroom.depth - .15 ? 2.65 : washroom.ceiling)
+    if (inWashroom(x, z, .24)) return washroom.floor + (local(washroom, x, z)[1] > washroom.depth - .15 ? 2.65 : washroom.ceiling)
     return Infinity
   }
   let flight: Flight | undefined

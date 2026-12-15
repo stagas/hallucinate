@@ -11,7 +11,7 @@ import {
   hall,
   mirrorCenter
 } from './berghain.ts'
-import { loungeFloorAt, yardSolids } from './courtyard.ts'
+import { kiosk, loungeFloorAt, yardSolids } from './courtyard.ts'
 import { addBox, addDisc, addQuad, addTriangle } from './geometry.ts'
 import { islandFloor, shoreDistance, swimLimit } from './island.ts'
 import { stageFloorAt } from './open-air.ts'
@@ -152,17 +152,24 @@ function buildInterior() {
 
 export const interior = buildInterior()
 
-export function sceneSolids(x: number, z: number) {
-  return z > 1 ? yardSolids : inWashroom(x, z, 2) ? washroomSolids : solids
+const empty: Solid[] = []
+export function sceneSolids(x: number, z: number): (Solid | typeof yardSolids[number])[] {
+  if (indoors(x, z)) return solids
+  if (inWashroom(x, z, 2)) return washroomSolids
+  if (Math.abs(x - kiosk.x) <= 21 && Math.abs(z - kiosk.z) <= 21) return yardSolids
+  return empty
 }
 
 export function floorAt(x: number, z: number, radius = 0) {
   const terrain = islandFloor(x, z)
   if (terrain < 0) return terrain
   let top = stageFloorAt(x, z, radius)
-  if (z > 1) top = Math.max(top, loungeFloorAt(x, z, radius), rockFloorAt(x, z))
+  if (!indoors(x, z)) top = Math.max(top, loungeFloorAt(x, z, radius), rockFloorAt(x, z))
   for (const solid of sceneSolids(x, z)) {
-    if (Math.abs(x - solid.x) < solid.w + radius && Math.abs(z - solid.z) < solid.d + radius) top = Math.max(top, solid.top)
+    const dx = x - solid.x, dz = z - solid.z
+    const u = 'c' in solid ? dx * solid.c - dz * solid.s : dx
+    const v = 'c' in solid ? dx * solid.s + dz * solid.c : dz
+    if (Math.abs(u) < solid.w + radius && Math.abs(v) < solid.d + radius) top = Math.max(top, solid.top)
   }
   return top
 }
@@ -180,7 +187,7 @@ export function indoors(x: number, z: number) {
 export function walkable(x: number, z: number) {
   if (shoreDistance(x, z) > swimLimit + 1e-8 || stageFloorAt(x, z, .1) > 2) return false
   for (const prop of roundProps) if (nearProp(prop, x, z, .1)) return false
-  if (z > 1 && floorAt(x, z) > 3) return false
+  if (!indoors(x, z) && floorAt(x, z) > 3) return false
   if (Math.abs(x - door) < jamb - .4 && Math.abs(z) < .8) return true
   return inside(x, z) || Math.abs(x) >= half + .4 || z >= .4 || z <= -depth - .4
 }

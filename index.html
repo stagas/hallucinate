@@ -26,6 +26,27 @@
         <svg viewBox="0 0 24 24"><path d="M3 8h4m4 0h10M3 16h10m4 0h4"/><circle cx="9" cy="8" r="2.3"/><circle cx="15" cy="16" r="2.3"/></svg>
       </button>
     </header>
+    <svg id="placement-guide" aria-hidden="true"><path/><path/></svg>
+    <aside id="placement" class="surface" aria-label="Exterior layout" hidden>
+      <header><strong>Layout preview</strong><button name="exit" title="Return to play">Esc</button></header>
+      <select aria-label="Selected object"></select>
+      <div>
+        <label>X<input type="number" step=".1" name="x"></label>
+        <label>Z<input type="number" step=".1" name="z"></label>
+        <label>Angle °<input type="number" step="1" name="yawDegrees"></label>
+      </div>
+      <div class="rotation">
+        <button name="minus" aria-label="Rotate minus 15 degrees">−15°</button>
+        <input type="range" min="-180" max="180" step="1" aria-label="Rotate">
+        <button name="plus" aria-label="Rotate plus 15 degrees">+15°</button>
+      </div>
+      <footer>
+        <button name="reset" title="Restore selected object">Reset</button>
+        <button name="copy">Copy positions</button>
+      </footer>
+      <output aria-live="polite"></output>
+      <textarea aria-label="Layout JSON" readonly hidden></textarea>
+    </aside>
     <aside id="passes" class="surface" aria-label="Render passes" hidden>
       <div>
         <strong>Render passes</strong><output aria-label="Enabled passes"></output>
@@ -109,6 +130,7 @@
       <dt>Move</dt><dd>WASD · Arrows · Stick</dd>
       <dt>Walk to a spot</dt><dd>Click or tap</dd>
       <dt>Orbit</dt><dd>Drag</dd>
+      <dt>Arrange outdoors</dt><dd>Ctrl + click · Esc to exit</dd>
       <dt>Zoom</dt><dd>Scroll or pinch</dd>
       <dt>Jump</dt><dd>Space · B · △</dd>
       <dt>Blow bubbles</dt><dd>Hold C</dd>

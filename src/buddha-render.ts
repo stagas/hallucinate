@@ -1,3 +1,4 @@
+import { preview } from './layout.ts'
 import meshUrl from './assets/buddha.json.gz?url'
 import textureUrl from './assets/buddha.webp?url'
 import { readBinaryResponse } from './binary-response.ts'
@@ -21,9 +22,9 @@ export async function createBuddha(gl: WebGL2RenderingContext, signal: AbortSign
   const mesh = loadMesh(signal)
   const program = createProgram(gl, vertex, fragment)
   const vp = programUniformLocation(gl, program, 'viewProjection')
-  const { x, z, height, radius, turn } = buddha
+  const { height, radius } = buddha
   gl.useProgram(program)
-  gl.uniform4f(programUniformLocation(gl, program, 'frame'), x, z, Math.cos(turn), Math.sin(turn))
+  const frame = programUniformLocation(gl, program, 'frame')
   gl.uniform1f(programUniformLocation(gl, program, 'height'), height)
   const [{ vertices, indices }] = await Promise.all([mesh, image.decode()])
   signal.throwIfAborted()
@@ -49,8 +50,10 @@ export async function createBuddha(gl: WebGL2RenderingContext, signal: AbortSign
   gl.generateMipmap(gl.TEXTURE_2D)
 
   return ({ viewProjection, frustum }: CameraMatrix) => {
+    const { x, z, c, s } = preview.statue
     if (!boundsInFrustum(frustum, x - radius, 0, z - radius, x + radius, height, z + radius)) return
     gl.useProgram(program)
+    gl.uniform4f(frame, x, z, c, s)
     gl.uniformMatrix4fv(vp, false, viewProjection)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, texture)

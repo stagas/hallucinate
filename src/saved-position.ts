@@ -17,7 +17,7 @@ export function restorePosition(player: Player): { view?: SavedView } | undefine
     if (!Number.isFinite(px) || !Number.isFinite(pz) || !Number.isFinite(turn)) return undefined
     const [x, z] = limitToIsland(px, pz)
     if (!walkable(x, z)) return undefined
-    const outdoor = seated === true && z > 0 ? yardSeats.find(s => s.position[0] === x && s.position[2] === z) : undefined
+    const outdoor = seated === true ? yardSeats.find(s => s.position[0] === x && s.position[2] === z) : undefined
     const seat = outdoor?.position ?? (seated === true && seats.find(s => s[0] === x && s[2] === z))
     player.position[0] = x
     player.position[1] = seat ? seat[1] : floorAt(x, z, .19) + characterSoleHeight

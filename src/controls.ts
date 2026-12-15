@@ -12,6 +12,7 @@ import { createEntranceCamera } from './entrance-camera.ts'
 import { bindKeyboardInput, createMovementFilter, isJumpHeld, readMoveInput } from './input.ts'
 import { prompts } from './interaction-prompt.ts'
 import { inSea, limitToIsland, terrainReach, wadingDepth } from './island.ts'
+import { createLayoutEditor } from './layout-editor.ts'
 import { clamp, mix, smoothAngle, smoothstep } from './math.ts'
 import { createMobileControls } from './mobile-controls.ts'
 import { danceCenter, openAirPlacement, openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
@@ -108,7 +109,7 @@ export function createControls(
     desiredZoom = zoom
   }
   function frameSeat() {
-    if (p[2] <= 0 || !player.seated) return
+    if (indoors(p[0], p[2]) || !player.seated) return
     const couch = player.seatPose === 'bench'
     const lap = onBuddhaLap(p[0], p[2])
     // Bisect the two sight lines so side couches see both the screen and crowd.
@@ -152,7 +153,7 @@ export function createControls(
       desiredZoom = previousZoom
       previousZoom = undefined
     }
-    if (p[2] > 0) {
+    if (!indoors(p[0], p[2])) {
       easeSeatView()
       standBesideSeat(p, player.turn)
     } else p[2] = -4.42
@@ -198,7 +199,8 @@ export function createControls(
     stand(true)
     motion.jump()
   }
-  const actions = { enabled, interact, startJumping, spray }
+  const editor = createLayoutEditor(canvas, camera, eye, enabled, reset, signal)
+  const actions = { enabled: () => enabled() && !editor.active, interact, startJumping, spray }
   const mobile = createMobileControls(left, right, actions, signal)
   bindKeyboardInput({ canvas, keys, signal, ...actions })
 
@@ -248,7 +250,7 @@ export function createControls(
   function release(event: PointerEvent) {
     if (!pointers.delete(event.pointerId)) return
     if (!pointers.size) setSceneMouseDragging(canvas, false)
-    if (press && event.type === 'pointerup') {
+    if (!editor.active && press && event.type === 'pointerup') {
       const ray = cameraRay(camera, press[0] * 2 / innerWidth - 1, 1 - press[1] * 2 / innerHeight, innerWidth / innerHeight)
       const drink = pickDrink(eye, ray, p)
       if (drink) {
@@ -264,7 +266,7 @@ export function createControls(
   }
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) window.addEventListener(name, release, { signal })
   window.addEventListener('wheel', event => {
-    if (!enabled() || !isScenePointerTarget(event.target, canvas)) return
+    if (editor.dragging || !enabled() || !isScenePointerTarget(event.target, canvas)) return
     event.preventDefault()
     const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1
     zoomBy(Math.exp(clamp(event.deltaY * units, -240, 240) * .0018))
@@ -275,7 +277,7 @@ export function createControls(
   }, { signal })
 
   function update(dt: number, dance: number) {
-    const manual = !!seatView || pointers.size > 0 || yaw !== desiredYaw || pitch !== desiredPitch || zoom !== desiredZoom
+    const manual = editor.active || !!seatView || pointers.size > 0 || yaw !== desiredYaw || pitch !== desiredPitch || zoom !== desiredZoom
     if (seatView) {
       seatView.time += dt
       const t = smoothstep(0, seatView.duration, seatView.time)
@@ -292,7 +294,7 @@ export function createControls(
     const sin = Math.sin(yaw), cos = Math.cos(yaw)
     const input = readMoveInput(keys, player.input)
     let dx = input[0] * cos - input[2] * sin, dz = -input[0] * sin - input[2] * cos
-    if (!enabled()) {
+    if (!actions.enabled()) {
       dx = dz = 0
       movement.reset()
       goal = undefined
@@ -349,7 +351,7 @@ export function createControls(
     updateDog(player)
     seat = undefined
     if (!swimming && !player.seated && airTime === undefined) {
-      if (p[2] > 0) {
+      if (!indoors(p[0], p[2])) {
         const outdoor = availableSeat(p, network.peers)
         seat = outdoor?.position
         seatTurn = outdoor?.turn ?? 0
@@ -413,6 +415,10 @@ export function createControls(
     updateCameraMatrix(camera, eye, target, canvas.width, canvas.height, focalScale, eye[1] <= hall.height && indoors(eye[0], eye[2]) ? 125 : 600)
     if (held) network.spray(sprayCode(held, Math.atan2(camera.forward[0], camera.forward[2])))
     firstFrame = false
+    if (editor.active) {
+      editor.draw()
+      return
+    }
     const action = airTime === undefined && restroom.prompt()
     if (action) return action
     if (swing.rider === player) return prompts.getOff
@@ -422,7 +428,7 @@ export function createControls(
     if (seat) return prompts.sit
   }
   function activatePrompt() {
-    if (!enabled()) return
+    if (!actions.enabled()) return
     interact()
     canvas.focus({ preventScroll: true })
   }

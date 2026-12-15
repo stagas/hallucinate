@@ -251,3 +251,36 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
 #passes label:hover, #passes button:hover { background: #ffffff18 }
 #passes input { width: 15px; height: 15px; accent-color: var(--acid); cursor: pointer }
 @media (pointer:coarse) { #passes label { min-height: 36px } }
+
+#placement-guide {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  fill: #d3ff460e; stroke: var(--acid); stroke-width: 2; stroke-linejoin: round;
+}
+#placement-guide path { filter: drop-shadow(0 1px 2px #0009) }
+#placement-guide:has(path:not([d])) { display: none }
+#placement-guide path:first-child { stroke-dasharray: 6 4 }
+#placement-guide path:last-child { fill: var(--acid) }
+#placement {
+  position: absolute; right: var(--margin); top: calc(var(--margin) + var(--tool-size) + 12px);
+  pointer-events: auto; width: min(292px, 100vw - 2 * var(--margin)); padding: 14px;
+  max-height: calc(100dvh - var(--margin) - var(--tool-size) - 30px); overflow: auto;
+  display: grid; gap: 12px; background: #100f19f5; font-size: 13px; z-index: 1;
+}
+#placement :is(header, div, footer) { display: flex; align-items: center; gap: 8px }
+#placement header { justify-content: space-between; font-size: 15px }
+#placement header strong::before { content: ''; display: inline-block; vertical-align: 2px; margin-right: 8px; width: 7px; height: 7px; background: var(--acid); border-radius: 50% }
+#placement :is(button, select, input[type=number], textarea) {
+  border: 1px solid #ffffff24; border-radius: 7px; background: #24232f; padding: 8px;
+}
+#placement button { font-weight: 650 }
+#placement button:hover { border-color: var(--acid) }
+#placement button[name=exit] { font-size: 12px; color: #d2cfdf; padding: 3px 8px }
+#placement select { width: 100%; font-weight: 650; cursor: pointer }
+#placement label { min-width: 0; flex: 1; font-size: 11px; font-weight: 650; color: #c1bdcf }
+#placement input[type=number] { width: 100%; padding: 7px 4px 7px 7px; margin-top: 4px; background: #0c0b13; color: white; font: 13px monospace }
+#placement input[type=range] { min-width: 0; flex: 1; accent-color: var(--acid); cursor: ew-resize }
+#placement .rotation button { padding: 5px 8px; font-size: 12px }
+#placement footer button { padding-inline: 14px }
+#placement button[name=copy] { flex: 1; color: #11130b; background: var(--acid) }
+#placement output { color: #c1bdcf; font-size: 12px; line-height: 1.45 }
+#placement textarea { user-select: text; font: 12px monospace; height: 110px; width: 100% }

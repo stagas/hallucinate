@@ -4,6 +4,9 @@ import { characterSoleHeight, pedestrianWalkStride } from '../src/character-data
 import { buildFacade, windowSize } from '../src/club-facade.ts'
 import { staffForBars, updateStaff } from '../src/crowd-motion.ts'
 import { createEntranceCamera, sweepBuilding } from '../src/entrance-camera.ts'
+import { stagePoint } from '../src/open-air.ts'
+import { rock } from '../src/rock.ts'
+import { tree } from '../src/tree-site.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import { doorwayZ } from '../src/swing-doors.ts'
 import type { Vec3 } from '../src/types.ts'
@@ -100,4 +103,21 @@ test('bartenders use distance for walk phase and blend back to a stationary idle
   expect(actor.motionBlend).toBe(0)
   expect(actor.mode).toBe('stand')
   expect(actor.idleClipIndex).toBe(0)
+})
+
+test('outdoor scenery can hide the avatar without changing orbit distance', () => {
+  for (const { x, z } of [tree, rock]) {
+    const center: Vec3 = [x, 1, z - 4], eye: Vec3 = [0, 0, 0]
+    const camera = createEntranceCamera(createPlayerMotion(center).hinges, center, eye)
+    camera.orbit(center, 0, 0, 1, 8, 1 / 60)
+    expect(eye).toEqual([x, 1, z + 4])
+    expect(sweepBuilding(center, eye, .23)).toBeLessThan(1)
+  }
+})
+
+test('the outdoor video screen still bounds the orbit', () => {
+  const center = stagePoint(0, 5, 4), eye: Vec3 = [0, 0, 0]
+  const camera = createEntranceCamera(createPlayerMotion(center).hinges, center, eye)
+  camera.orbit(center, 0, 0, 1, 8, 1 / 60)
+  expect(eye[2]).toBeLessThan(stagePoint(0, 5, 0)[2])
 })

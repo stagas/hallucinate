@@ -10,11 +10,11 @@ const ink: Vec3 = [.044, .052, .09], slate: Vec3 = [.155, .195, .25], teal: Vec3
 const porcelain: Vec3 = [.9, .92, .99], silver: Vec3 = [.57, .68, .74], gold: Vec3 = [.92, .57, .24]
 const mint: Vec3 = [.11, .96, .77], pink: Vec3 = [.97, .09, .46], cream: Vec3 = [.96, .75, .48]
 
-// Continuous bent neon tubes. The side sign reads from the club entrance.
-function sign({ beam, glow }: Builder, side: boolean) {
+// Continuous bent neon tubes. Reverse the horizontal axis on opposite walls so both read WC.
+function sign({ beam, glow }: Builder, side: -1 | 0 | 1) {
   const point = (u: number, y: number): Vec3 =>
     side
-      ? [half + .32, 2.08 + y, 1.48 - u]
+      ? [side * (half + .32), 2.08 + y, 1.48 - side * u]
       : [u, 3.18 + y, depth + 1.38]
   for (const stroke of [
     [[-.81, .3], [-.64, -.3], [-.42, .12], [-.2, -.3], [-.03, .3]],
@@ -31,7 +31,7 @@ function sign({ beam, glow }: Builder, side: boolean) {
   }
   for (const s of [-1, 1]) {
     const [x, y, z] = point(s * .45, 0)
-    glow(x + (side ? .06 : 0), y, z + .06, [.04, .63, .51], 1.1)
+    glow(x + side * .06, y, z + (side ? 0 : .06), [.04, .63, .51], 1.1)
   }
 }
 
@@ -68,16 +68,15 @@ export function buildWashroom(shell: Builder, details: Builder, plant: (b: Build
   }
   box(0, 3.18, depth + 1.28, 2.7, .99, .15, ink, metal)
   for (const s of [-1, 1]) box(0, 3.18 + .47 * s, depth + 1.37, 2.67, .024, .025, gold, metal)
-  sign(shell, false)
-  sign(shell, true)
+  for (const side of [-1, 0, 1] as const) sign(shell, side)
   // Keep the partitions and hinged leaves in the distant silhouette.
   for (let i = -2; i <= 2; i++) {
     const u = i * stallWidth, v = (stallFront - depth) / 2
     box(u, 1.14, v, .066, 2.2, 3.15, teal, enamel)
     box(u, 2.26, v, .078, .065, 3.15, gold, metal)
   }
-  for (const { index, u, room } of stalls) {
-    const dx = room.door[0] - washroom.x, pivot = dx + doorWidth / 2 - hingeInset
+  for (const { index, u, doorU: dx } of stalls) {
+    const pivot = dx + doorWidth / 2 - hingeInset
     for (const side of [-1, 1]) {
       const a = u + side * stallWidth / 2, b = dx + side * doorWidth / 2
       box((a + b) / 2, 1.14, stallFront, Math.abs(b - a), 2.2, .08, ink, metal)

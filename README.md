@@ -12,6 +12,12 @@ Walk or run into one of the three large beach balls outside the club doors to se
 
 The venue sits 2.6 metres above the sea. [src/island.ts](src/island.ts) defines the shoreline with a closed curve through world coordinates. The beach extends 13 metres inland and the swim limit follows the nearest stretch of coast. Keep all stage and furniture footprints inside the flat lawn when moving them.
 
+## Arrange the courtyard
+
+Ctrl+click the rock, tree, statue, bar, WC or a couch group to open the layout preview. Drag the selection to move it. Drag empty space to orbit and scroll to zoom. Use the angle slider, ±15° buttons or numeric X, Z and angle fields for fine adjustments. Ctrl+click another object or choose it from the list. The bar carries its two lounges, which you can also select separately. The stage and club stay fixed.
+
+**Copy positions** copies the entire layout as JSON. Replace [src/exterior-layout.json](src/exterior-layout.json) with that JSON and rebuild and restart both the client and server to publish it. Positions are in world metres and yaw is in degrees from +Z toward +X. Escape closes the editor and keeps your local changes visible until reload. Ctrl+click a moved object at its new position to keep editing. Collisions and shared gameplay still use the published layout.
+
 ## Move the outdoor stage
 
 Edit `openAirPlacement` at the top of [src/open-air.ts](src/open-air.ts). The default screen center is at `x: 0, z: 54`, parallel to the club facade and facing the entrance. Positive Z points out of the entrance. The audience faces the screen, and `yawDegrees` points from the screen toward the audience. A heading of 0 points along +Z and 90 points along +X. The default of 180 faces the stage toward the club.

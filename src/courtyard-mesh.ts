@@ -1,3 +1,4 @@
+import { placed, type Site } from './layout.ts'
 import { buildBonfire } from './bonfire-mesh.ts'
 import {
   counterZ,
@@ -367,15 +368,16 @@ function distantSofa({ box }: Builder, color: Vec3) {
 export function buildCourtyard() {
   const data: number[] = []
   type Detail = 'near' | 'far' | 'washroom' | 'fixtures'
-  const batches: { center: Vec3; rotation: [number, number]; radius: number; first: number; count: number; halos: number; detail?: Detail }[] = []
-  function batch({ mesh, lights }: Builder, center: Vec3, radius: number, rotation: [number, number], detail?: Detail) {
-    batches.push({ center, rotation, radius, first: data.length / 11, count: mesh.length, halos: lights.length, detail })
+  const batches: { id: Site; center: Vec3; rotation: [number, number]; radius: number; first: number; count: number; halos: number; detail?: Detail }[] = []
+  function batch(id: Site, { mesh, lights }: Builder, center: Vec3, radius: number, detail?: Detail) {
+    const { c, s } = placed[id]
+    batches.push({ id, center, rotation: [c, s], radius, first: data.length / 11, count: mesh.length, halos: lights.length, detail })
     for (const v of mesh) data.push(...v)
     for (const v of lights) data.push(...v)
   }
   const main = builder()
   pavilion(main)
-  batch(main, [kiosk.x, kiosk.deck, kiosk.z], 16, [0, -1])
+  batch('bar', main, [kiosk.x, kiosk.deck, kiosk.z], 21)
   function loungeBatch(lounge: Lounge, detail?: Detail) {
     const b = builder()
     const { x, y, z, style, color, turns, sofaRadius } = lounge
@@ -393,7 +395,7 @@ export function buildCourtyard() {
         b.mesh.push([u * c + (v - sofaRadius) * s, h, (v - sofaRadius) * c - u * s, r, g, blue, glow, kind, u, h, 0])
       }
     }
-    batch(b, [x, y, z], rugHalf * Math.SQRT2, [Math.cos(turns[0]), Math.sin(turns[0])], detail)
+    batch(lounge.id, b, [x, y, z], rugHalf * Math.SQRT2, detail)
   }
   for (const lounge of seatingGroups) {
     if (lounge === fireLounge) {
@@ -403,12 +405,12 @@ export function buildCourtyard() {
   }
   const stone = builder()
   for (const [a, b, c] of [...rockSides, ...rockTop]) addTriangle(stone.mesh, a, b, c, [.23, .24, .28], 0, 26)
-  batch(stone, [rock.x, 0, rock.z], 2, [1, 0])
+  batch('rock', stone, [rock.x, 0, rock.z], 2)
   const shell = builder(), details = builder()
   buildWashroom(shell, details, plant)
   const center: Vec3 = [washroom.x, washroom.floor, washroom.z]
-  batch(shell, center, 8, [1, 0], 'washroom')
-  batch(details, center, 8, [1, 0], 'fixtures')
+  batch('wc', shell, center, 8, 'washroom')
+  batch('wc', details, center, 8, 'fixtures')
   // Berlin's two 32-segment strips. Only the outlet and elapsed time vary.
   const waterFirst = data.length / 11
   for (const tap of [false, true]) {

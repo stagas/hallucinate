@@ -9,8 +9,8 @@ uniform float time;
 uniform bool steady;
 uniform bool exteriorVisible;
 uniform vec4 stageFrame;
-uniform vec2 kioskCenter;
-uniform vec2 washroomCenter;
+uniform vec4 kioskFrame;
+uniform vec4 washroomFrame;
 uniform float treeScale;
 uniform float stageTime;
 #include "./tree-lights.glsl"
@@ -43,19 +43,21 @@ vec3 dancerColor(vec3 color, vec3 normal, vec3 world) {
     vec3 shine = lamp.rgb * lamp.a;
     outdoor = mix(outdoor, outdoor * .72 + shine * (.18 + .62 * hit + .26 * edge * edge),weight);
   }
-  vec2 bar = (world.zx-kioskCenter.yx)*vec2(1.,-1.);
+  vec2 bar = mat2(kioskFrame.z, kioskFrame.w, -kioskFrame.w, kioskFrame.z) * (world.xz-kioskFrame.xy);
   if(abs(bar.x)<13. && abs(bar.y)<8.) {
-    float amber = .22+.46*max(0.,normal.y-.42*normal.z);
+    float amber = .22+.46*max(0.,normal.y-.42*dot(normal.xz,vec2(kioskFrame.z,-kioskFrame.w)));
     vec3 fill = vec3(1.,.51,.18)*amber;
     float wash = 1.-smoothstep(3.,6.,length(bar+vec2(0.,2.)));
     fill += wash * mix(vec3(.32,.08,.8),vec3(.95,.04,.14),.5+.47*sin(bar.x))*(.21-.21*normal.y);
     outdoor += (color+.16)*fill;
   }
-  vec2 wc = world.xz-washroomCenter;
+  mat2 room = mat2(washroomFrame.z, washroomFrame.w, -washroomFrame.w, washroomFrame.z);
+  vec2 wc = room * (world.xz-washroomFrame.xy);
   if(abs(wc.x)<5.3 && abs(wc.y)<5.4) {
+    vec2 n = room * normal.xz;
     float halo = .26+.28*edge*edge;
-    vec3 fill = vec3(.12,.79,.74)*max(0.,normal.x+.38*normal.y)*halo;
-    fill += vec3(.72,.12,.28)*max(0.,normal.z+.3*normal.y)*halo;
+    vec3 fill = vec3(.12,.79,.74)*max(0.,n.x+.38*normal.y)*halo;
+    fill += vec3(.72,.12,.28)*max(0.,n.y+.3*normal.y)*halo;
     outdoor += (color+.21)*fill;
   }
   vec2 hearth = world.xz - fireLamp.xy;

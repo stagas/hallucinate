@@ -1,6 +1,7 @@
+import { local, placed, world } from './layout.ts'
 import type { Point, Vec3 } from './types.ts'
 
-export const rock = { x: 7.7, z: 14.4, radius: 1.53, height: 1.46 }
+export const rock = { ...placed.rock, radius: 1.53, height: 1.46 }
 
 // Two uneven fracture lines around a broad, gently tilted crown. The rim
 // also defines the vertical sides for the player's swept circle.
@@ -37,7 +38,7 @@ const base = rim.map(([x, , z], i): Vec3 => {
   const scale = 1 + .09 * Math.sin(i * 3.7)
   return [x * scale + .11 * z, -.12, z * scale - .09 * x]
 })
-const outline = rim.map(([x, , z]): Point => [x + rock.x, z + rock.z])
+const outline = rim.map(([x, , z]): Point => world(rock, x, z))
 for (let i = 0; i < rim.length; i++) {
   const j = (i + 1) % rim.length
   rockSides.push([base[i], rim[i], base[j]], [base[j], rim[i], rim[j]])
@@ -49,8 +50,8 @@ export const rockLip = Math.min(...rim.map(p => p[1]))
 // Interpolate the same triangles that are rendered, including the bevel.
 // Only support a landing when the centre of the feet crosses the rim.
 export function rockFloorAt(x: number, z: number) {
-  const u = x - rock.x, v = z - rock.z
-  if (Math.abs(u) > 2 || Math.abs(v) > 2) return 0
+  if (Math.abs(x - rock.x) > 2 || Math.abs(z - rock.z) > 2) return 0
+  const [u, v] = local(rock, x, z)
   for (const [a, b, c] of rockTop) {
     const bx = b[0] - a[0], bz = b[2] - a[2], cx = c[0] - a[0], cz = c[2] - a[2]
     const dx = u - a[0], dz = v - a[2]

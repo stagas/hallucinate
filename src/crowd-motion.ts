@@ -2,7 +2,7 @@ import { createPlayer } from './actors.ts'
 import { barCenters } from './bars.ts'
 import { characterSoleHeight, pedestrianWalkStride } from './character-data.ts'
 import { streetLooks } from './character-style.ts'
-import { kiosk, kioskTurn, pavilionFloor } from './courtyard.ts'
+import { kiosk, kioskPoint, kioskTurn, pavilionFloor } from './courtyard.ts'
 import { smoothAngle } from './math.ts'
 import { onDanceFloor } from './open-air.ts'
 import { collideRoom, obstacleRadius, overlapsPerson, sameLevel } from './room-collision.ts'
@@ -10,7 +10,8 @@ import type { Player, Point, Vec3 } from './types.ts'
 import { floorAt, inside } from './venue.ts'
 
 function stations() {
-  return [...barCenters.map(x => ({ x, z: -1.55 })), { x: kiosk.x + 1.42, z: kiosk.z }]
+  const [x, , z] = kioskPoint(0, 0, -1.42)
+  return [...barCenters.map(x => ({ x, z: -1.55 })), { x, z }]
 }
 
 export function staffForBars() {
@@ -30,17 +31,19 @@ export function updateStaff(staff: Player[], seconds: number) {
     const dt = route ? Math.max(0, seconds - route.seconds) : 1
     const [oldX, , oldZ] = p
     const outside = i === barCenters.length
-    const axis = outside ? 2 : 0
+    const dx = outside ? kiosk.c : 1, dz = outside ? -kiosk.s : 0
     if (!route) {
-      p[axis] += 2.94 * (from + direction * t)
+      const offset = 2.94 * (from + direction * t)
+      p[0] += dx * offset
+      p[2] += dz * offset
       staffRoutes.set(actor, { x: oldX, z: oldZ, station, t, seconds })
     } else {
       const previous = route.station === station ? route.t : 0
       if (t > previous) {
         const blend = (t - previous) / (1 - previous)
         const offset = 2.94 * (from + direction)
-        p[0] += (route.x + (outside ? 0 : offset) - p[0]) * blend
-        p[2] += (route.z + (outside ? offset : 0) - p[2]) * blend
+        p[0] += (route.x + dx * offset - p[0]) * blend
+        p[2] += (route.z + dz * offset - p[2]) * blend
         p[1] = crowdHeight(p[0], p[2])
       }
       route.station = station

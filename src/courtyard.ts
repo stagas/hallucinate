@@ -1,18 +1,22 @@
 import { buddha, onBuddhaLap } from './buddha.ts'
-import { danceCenter, openAirPlacement } from './open-air.ts'
+import { local, orientedBox, placed, type Site, world } from './layout.ts'
 import type { Player, Point, Vec3 } from './types.ts'
 import { bonfire, nearProp } from './yard-obstacles.ts'
 
-// The origin is at the back of the pavilion. Local +X runs along the counter, local -Z opens toward world +X.
-export const kiosk = { x: -38, z: 31, deck: .12, half: 12.5, depth: 14.5, eaves: 4.65, peak: 8.25 }
-export const kioskTurn = -Math.PI / 2
+// Furniture is authored from the back wall. Rotate the whole pavilion about its centre.
+const depth = 14.5
+const [backX, backZ] = world(placed.bar, 0, depth / 2)
+export const kiosk = { ...placed.bar, x: backX, z: backZ, deck: .12, half: 12.5, depth, eaves: 4.65, peak: 8.25 }
+export const kioskTurn = kiosk.turn
 export function kioskPoint(u: number, y: number, v: number): Vec3 {
-  return [kiosk.x - v, y, kiosk.z + u]
+  const [x, z] = world(kiosk, u, v)
+  return [x, y, z]
 }
 export function kioskLocal([x, y, z]: Vec3): Vec3 {
-  return [z - kiosk.z, y, kiosk.x - x]
+  const [u, v] = local(kiosk, x, z)
+  return [u, y, v]
 }
-const { deck, half, depth } = kiosk
+const { deck, half } = kiosk
 export const counterZ = -2.66
 export const kioskMenuZ = -.62
 export const menuSize = .56
@@ -30,19 +34,23 @@ export const planters = [-1, 1].flatMap(side => [
 ])
 export const stoolOffsets = [-4.18, -2.62, -1.06, 1.06, 2.62, 4.18]
 export const stoolZ = counterZ - 1.11
+export function onDeck(bar: typeof placed.bar, x: number, z: number) {
+  const [u, v] = local(bar, x, z)
+  return Math.abs(u) < half && Math.abs(v) < depth / 2
+}
 export function pavilionFloor(px: number, pz: number) {
-  return Math.abs(pz - kiosk.z) < 4.82 && px < kiosk.x + 13.95 && px > kiosk.x + 5.3
+  const [u, v] = local(kiosk, px, pz)
+  return Math.abs(u) < 4.82 && v > -13.95 && v < -5.3
 }
 
 export type YardSeat = { position: Vec3; turn: number; stool: boolean }
 export const yardSeats: YardSeat[] = []
-export const yardSolids: { x: number; z: number; w: number; d: number; top: number }[] = []
-function solid(x: number, z: number, width: number, depth: number, top: number) {
-  yardSolids.push({ x, z, w: width / 2, d: depth / 2, top })
-}
+export const yardSolids: ReturnType<typeof orientedBox>[] = []
+export const kioskWalls: [Vec3, Vec3][] = []
 function pavilionSolid(u: number, v: number, width: number, depth: number, top: number) {
-  const [x, , z] = kioskPoint(u, 0, v)
-  solid(x, z, depth, width, top)
+  const w = width / 2, d = depth / 2
+  yardSolids.push(orientedBox(kiosk, u, v, w, d, top))
+  if (top >= kiosk.eaves) kioskWalls.push([[u - w, 0, v - d], [u + w, top, v + d]])
 }
 pavilionSolid(0, -depth / 2, 2 * half, depth, deck)
 pavilionSolid(0, -.23, 2 * half, .46, kiosk.eaves + deck)
@@ -58,13 +66,14 @@ for (const offset of stoolOffsets) {
 
 export type Upholstery = 'rococo' | 'chesterfield' | 'velvet' | 'modular'
 type Furniture = { x: number; z: number; c: number; s: number; w: number; d: number; top: number; corners: Point[] }
-export type Lounge = { x: number; z: number; y: number; style: Upholstery; color: Vec3; turns: number[]; sofaRadius: number; furniture: Furniture[] }
+export type Lounge = { id: Extract<Site, `${string}Lounge`>; x: number; z: number; y: number; style: Upholstery; color: Vec3; turns: number[]; sofaRadius: number; furniture: Furniture[] }
 export const lounges: Lounge[] = []
 export const rugHalf = 3.12
-function lounge(x: number, z: number, style: Upholstery, color: Vec3, y = 0, target: { x: number; z: number } = openAirPlacement) {
-  const facing = Math.atan2(target.x - x, target.z - z)
+function lounge(id: Lounge['id'], style: Upholstery, color: Vec3) {
+  const { x, z, turn: facing } = placed[id]
+  const y = onDeck(placed.bar, x, z) ? deck : 0
   const turns = [facing, facing + Math.PI / 2, facing - Math.PI / 2]
-  const group: Lounge = { x, z, y, style, color, turns, sofaRadius: 2.43, furniture: [] }
+  const group: Lounge = { id, x, z, y, style, color, turns, sofaRadius: 2.43, furniture: [] }
   lounges.push(group)
   return group
 }
@@ -94,18 +103,16 @@ function furnish(group: Lounge) {
 }
 
 const wine: Vec3 = [.59, .055, .092], emerald: Vec3 = [.028, .36, .29], cognac: Vec3 = [.62, .24, .085], petrol: Vec3 = [.035, .33, .41]
-const danceFloor = { x: kiosk.x + 8.32, z: kiosk.z }
-lounge(danceFloor.x, danceFloor.z - 8.38, 'rococo', wine, deck, danceFloor)
-lounge(danceFloor.x, danceFloor.z + 8.38, 'chesterfield', emerald, deck, danceFloor)
-
-export const entranceLounge = lounge(-9, 9, 'chesterfield', cognac)
-export const treeLounge = lounge(25, 13, 'modular', petrol)
-export const stageLounge = lounge(25.7, 41.7, 'rococo', [.36, .13, .54], 0, { x: danceCenter[0], z: danceCenter[2] })
+lounge('wineLounge', 'rococo', wine)
+lounge('emeraldLounge', 'chesterfield', emerald)
+export const entranceLounge = lounge('entranceLounge', 'chesterfield', cognac)
+export const treeLounge = lounge('treeLounge', 'modular', petrol)
+export const stageLounge = lounge('stageLounge', 'rococo', [.36, .13, .54])
 
 // A gap on each axis gives a straight approach from the tree and the statue.
 export const fireLounge: Lounge = {
-  x: bonfire.x, z: bonfire.z, y: 0, style: 'velvet', color: [.054, .193, .216],
-  turns: [1, 3, 5, 7].map(n => n * Math.PI / 4), sofaRadius: 3.5, furniture: []
+  id: 'fireLounge', x: bonfire.x, z: bonfire.z, y: 0, style: 'velvet', color: [.054, .193, .216],
+  turns: [0, 1, 2, 3].map(n => bonfire.turn + n * Math.PI / 2), sofaRadius: 3.5, furniture: []
 }
 export const seatingGroups = [...lounges, fireLounge]
 for (const group of seatingGroups) furnish(group)

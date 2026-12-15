@@ -1,0 +1,13 @@
+{
+  "rock": { "x": 5.33, "z": 14.31, "yawDegrees": 0 },
+  "tree": { "x": 20.57, "z": 23.3, "yawDegrees": -121.538925 },
+  "statue": { "x": 39.5, "z": 37.1, "yawDegrees": -133.20541904781962 },
+  "bar": { "x": -35.93, "z": 30.93, "yawDegrees": -90 },
+  "wc": { "x": -37.66, "z": 0.07, "yawDegrees": 90 },
+  "entranceLounge": { "x": -17.21, "z": 9.55, "yawDegrees": 39 },
+  "treeLounge": { "x": 19.66, "z": 10.2, "yawDegrees": -31.373005 },
+  "stageLounge": { "x": 28.74, "z": 43.04, "yawDegrees": -120 },
+  "fireLounge": { "x": 38.3, "z": 24.8, "yawDegrees": 30 },
+  "wineLounge": { "x": -34.86, "z": 22.55, "yawDegrees": 0 },
+  "emeraldLounge": { "x": -34.86, "z": 39.31, "yawDegrees": 180 }
+}

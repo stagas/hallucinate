@@ -6,7 +6,7 @@ import { rock, rockEdges, rockLip } from './rock.ts'
 import { type CollisionEdge, slideCircle } from './slide-circle.ts'
 import type { DoorObstacle } from './swing-doors.ts'
 import type { Player, Point, Vec3 } from './types.ts'
-import { sceneSolids } from './venue.ts'
+import { indoors, sceneSolids } from './venue.ts'
 import { nearProp, roundProps } from './yard-obstacles.ts'
 
 // CityVibe's pedestrianObstacle is a 24 cm square. The moving avatar is
@@ -62,9 +62,16 @@ export function collideRoom(
     boxes.push({ left: cx - w, right: cx + w, back: cz - d, front: cz + d, radius })
   }
   for (const solid of sceneSolids(ox, oz)) {
-    if (solid.top > from[1] - characterSoleHeight + step) add(solid.x, solid.z, solid.w, solid.d, propRadius)
+    if (solid.top <= from[1] - characterSoleHeight + step) continue
+    if ('corners' in solid) {
+      const { x, z, w, d, c, s, corners } = solid
+      const rx = Math.abs(c) * w + Math.abs(s) * d + propRadius + padding
+      const rz = Math.abs(s) * w + Math.abs(c) * d + propRadius + padding
+      if (x + rx < left || x - rx > right || z + rz < back || z - rz > front) continue
+      for (let i = 0; i < 4; i++) edges.push({ a: corners[i], b: corners[(i + 1) % 4], radius: propRadius })
+    } else add(solid.x, solid.z, solid.w, solid.d, propRadius)
   }
-  if (oz > 1) for (const group of seatingGroups) {
+  if (!indoors(ox, oz)) for (const group of seatingGroups) {
     const reach = group.sofaRadius + 1.5 + propRadius
     if (group.x < left - reach || group.x > right + reach || group.z < back - reach || group.z > front + reach) continue
     for (const { top, corners } of group.furniture) {
