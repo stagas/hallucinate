@@ -128,6 +128,7 @@ const thighStretch: Vec3 = [0, 0, 0]
 
 type Placement = Pick<CharacterInput, 'position' | 'turn'>
 type PoseTransition = Placement & {
+  lastFrame: number
   mode: CharacterInput['mode'] | 'hang' | 'seated'
   dance?: Int16Array
   startedAt: number
@@ -2008,6 +2009,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
   const garments = new GarmentPoseBatch()
   const crowdBatches = new Map<number, ReturnType<typeof createDancerClip>>()
   const activeBatches: DancerBatch[] = []
+  let frame = 0
   const transitions = new WeakMap<CharacterInput, PoseTransition>()
   const bases = new WeakMap<CharacterInput, SampledPose>()
   const points: Vec3[] = []
@@ -2038,6 +2040,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
       previewItem,
       crowdDanceFallback: dances[1]
     }
+    if (!studio) frame++
     // Thumbnail fitting reads actual vertex positions on the CPU.
     const live = studio ? preview : game
     const { vertices, boxes, hair } = live
@@ -2064,14 +2067,17 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
         )
         bases.set(actor, base)
       }
-      let transition = transitions.get(actor)
+      // A culled guest may have crossed the room before taking or leaving a seat.
+      // Only blend from a pose displayed in the preceding game frame.
+      let transition = studio ? undefined : transitions.get(actor)
+      if (transition && transition.lastFrame !== frame - 1) transition = undefined
       if (!transition && !studio && !actor.crowdDancer) {
         transition = {
-          mode: actor.mode, startedAt: -Infinity, duration: 0, waterEntrySpeed: 0, from: [], pose: [],
+          lastFrame: frame, mode: actor.mode, startedAt: -Infinity, duration: 0, waterEntrySpeed: 0, from: [], pose: [],
           position: [...actor.position], turn: actor.turn
         }
         transitions.set(actor, transition)
-      }
+      } else if (transition) transition.lastFrame = frame
       // Keep the animation cache keyed by the actual actor. The beach look
       // is temporary and never enters the designer, storage or motion packets.
       if (!studio && !actor.crowdDancer && shoreDistance(actor.position[0], actor.position[2]) >= -beachWidth) {

@@ -71,6 +71,28 @@ test('both bench poses ease onto the cushion and rise without dropping through t
   }
 })
 
+test('guests returning to view already sit or stand at their current location', async () => {
+  const rig = await testRig()
+  const draw = createPartyDraw(rig, [], [])
+  const eye: Vec3 = [0, 2, 0]
+  const player = createPlayer({ ...defaultPlayerStyle, hairIndex: 0 }, [0, characterSoleHeight, 0], 1)
+  const seat = yardSeats.find(s => s.turn === entranceLounge.turns[0])!
+  const feet: Vec3 = [seat.position[0] - 6, characterSoleHeight, seat.position[2]]
+  const guest = createPlayer({ ...defaultPlayerStyle, hairIndex: 0 }, feet, 2)
+  guest.turn = seat.turn
+  draw(player, [guest], eye, 0, 0)
+  for (const time of [5, 10]) {
+    draw(player, [], eye, time - .1, time - .1)
+    guest.seated = !guest.seated
+    guest.seatPose = guest.seated ? 'bench' : undefined
+    guest.position = guest.seated ? [...seat.position] : feet
+    const actual = draw(player, [guest], eye, time, time)
+    const fresh = createPartyDraw(rig, [], [])(player, [guest], eye, time, time)
+    expect(actual.vertices.length).toBe(fresh.vertices.length)
+    expect(actual.vertices.every((v, i) => v === fresh.vertices[i])).toBeTrue()
+  }
+})
+
 test('all outdoor seats have a clear approach and face the table or the counter', () => {
   const outdoor = lounges.filter(group => group.y === 0)
   expect(new Set(outdoor.map(group => group.style)).size).toBe(outdoor.length)
