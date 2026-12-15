@@ -257,7 +257,7 @@ export async function start() {
     status(count) {
       online.textContent = count ? count + ' online' : 'Reconnecting…'
       online.classList.toggle('offline', !count)
-      message.placeholder = count ? 'Message everyone…' : 'Reconnecting…'
+      message.placeholder = count ? 'Message everyone...' : 'Reconnecting…'
     },
     reset() {
       log.replaceChildren()
