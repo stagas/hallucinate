@@ -4,6 +4,20 @@ import { backdropVertex, marquee } from './marquee.ts'
 import { adaptiveEconomy, reduceFlashing, renderRatio } from './render-quality.ts'
 import { createProgram } from './webgl.ts'
 
+// Bypass cached responses at the old worker URL while Club clients migrate.
+const url = new URL(location.href)
+if (/[?&]_clubUpgrade=1$/.test(url.search)) {
+  url.search = url.search.replace(/[?&]_clubUpgrade=1$/, '')
+  history.replaceState(history.state, '', url)
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistration('/').then(registration => {
+    if (registration?.active?.scriptURL === location.origin + '/service-worker.js') {
+      return navigator.serviceWorker.register('/service-worker.js?party=1', { updateViaCache: 'none' })
+    }
+  }).catch(console.warn)
+}
+
 const loading = document.querySelector<HTMLElement>('#loading')!
 const canvas = loading.querySelector('canvas')!
 
