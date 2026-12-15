@@ -277,7 +277,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       for (const actor of others) {
         if (throughDoor || indoors(actor.position[0], actor.position[2]) !== outside) include(actor)
       }
-      if (!enclosed) {
+      if (enclosed) {
+        for (const actor of crowd) if (actor.roaming) include(actor)
+      } else {
         for (const actor of crowd) {
           if (indoors(actor.position[0], actor.position[2]) ? showRoom : outside || throughDoor) {
             include(preview.bar === placed.bar ? actor : previewGuest(actor))

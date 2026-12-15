@@ -124,6 +124,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
   const projectionMatrix = new Float32Array(16)
   let projectionEpoch = 0, projectionWidth = NaN, projectionHeight = NaN
   const bubbles = new Map<number, Bubble>()
+  const orders = new Map<number, Avatar>()
   let lastReactionId: number | undefined
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -197,7 +198,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
       bubble.name = nickname
       bubble.renderedMessage = message
       bubble.maxWidth = maxWidth
-      bubble.graphic = overlay.text(message ? `${message.nickname}:${message.reaction ? '' : ` ${message.text}`}` : nickname ?? '', {
+      bubble.graphic = overlay.text(message?.nickname ? `${message.nickname}:${message.reaction ? '' : ` ${message.text}`}` : nickname ?? '', {
         maxWidth,
         weight: message ? 700 : 600,
         size: message ? 16 : 12,
@@ -240,6 +241,11 @@ export function createChatBubbles(overlay: WorldOverlay) {
   }
 
   return {
+    order(index: number, actor: Avatar, text: string) {
+      const id = -1 - index
+      orders.set(id, actor)
+      this.show({ id, nickname: '', text })
+    },
     show(message: ChatMessage) {
       const bubble = bubbleFor(message.id)
       const now = performance.now()
@@ -269,7 +275,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
         }
       } else bubble.message = message
       bubble.expires = now + bubbleDuration
-      lastReactionId = emoji ? message.id : undefined
+      if (message.id >= 0) lastReactionId = emoji ? message.id : undefined
     },
     update(
       matrix: Float32Array | undefined,
@@ -302,6 +308,14 @@ export function createChatBubbles(overlay: WorldOverlay) {
         const local = bubbles.get(selfId)
         if (local) hideBubble(local)
       }
+      for (const [id, actor] of orders) {
+        const bubble = bubbles.get(id)
+        if (!bubble || bubble.expires <= stamp) {
+          orders.delete(id)
+          remove(id)
+        } else if (visible && !visible(actor)) hideBubble(bubble)
+        else updateBubble(bubble, actor, '', stamp, width, height)
+      }
       for (const speaking of [true, false]) {
         for (const [id, player] of players) {
           const bubble = bubbles.get(id)
@@ -320,6 +334,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
     reset() {
       for (const bubble of bubbles.values()) hideBubble(bubble)
       bubbles.clear()
+      orders.clear()
       lastReactionId = undefined
     }
   }

@@ -13,7 +13,7 @@ export const waterPacket = 16
 
 export const roomCount = 1
 export const positionScale = 100
-export const protocolVersion = 64
+export const protocolVersion = 65
 
 const angleScale = 256 / (Math.PI * 2)
 const motionSize = 15

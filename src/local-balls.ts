@@ -1,4 +1,4 @@
-import { createBeachBalls, hitBeachBalls, seededBallGrid, stepBeachBalls } from './ball-physics.ts'
+import { createBeachBalls, hitBeachBall, seededBallGrid, stepBeachBalls } from './ball-physics.ts'
 import { ballRadius, encodeBalls, readBalls, separateBall } from './beach-balls.ts'
 import { characterHeight } from './character-data.ts'
 import { multiplyQuats, normalizeQuat, quatAxisAngle } from './math.ts'
@@ -11,7 +11,6 @@ export function createLocalBalls(world = seededBallGrid()) {
     rotation: quatAxisAngle([.8, 0, .6], [.75, -1.1, 1.65][i])
   }))
   const checks = createBallChecks(balls)
-  const singles = balls.map(ball => [ball])
   const previous = new Float64Array(6)
   let touching = 0, elapsed = 0, ready = false
   return {
@@ -40,7 +39,7 @@ export function createLocalBalls(world = seededBallGrid()) {
         if (!player) continue
         const hit = touching & (1 << i)
           ? separateBall(p, ...player, height)
-          : hitBeachBalls(singles[i], ...player, height)
+          : hitBeachBall(balls[i], ...player, height)
         if (hit) contacts |= 1 << i
       }
       const impacts = contacts & ~touching

@@ -5,58 +5,69 @@ import { characterHeight, characterSoleHeight } from '../src/character-data.ts'
 import { createPartyDraw } from '../src/character-draw.ts'
 import { defaultPlayerStyle, streetLooks, topColors } from '../src/character-style.ts'
 import { sweepBuilding } from '../src/entrance-camera.ts'
+import { layout, local, world } from '../src/layout.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import type { Player, Vec3 } from '../src/types.ts'
 import { floorAt, indoors, walkable } from '../src/venue.ts'
 import { createWashroomActions } from '../src/washroom-actions.ts'
-import { cubicleCamera, nearbyFixture, sink, stallAt, stallFront, stalls, taps, washroom } from '../src/washroom.ts'
+import { cubicleCamera, nearbyFixture, sink, sinkX, stallAt, stallFront, stalls, taps, washroom } from '../src/washroom.ts'
 import { testRig } from './character-rig.ts'
 
-const { x, z, depth, half, floor, ceiling } = washroom
+const { x, z, depth, half, floor, ceiling, c, s } = washroom
 const y = floor + characterSoleHeight
+
+// Describe the test strides and sight lines in the room's own coordinates.
+function point(u: number, v: number, height = y): Vec3 {
+  const [px, pz] = world(washroom, u, v)
+  return [px, height, pz]
+}
+
+function roomPosition([px, height, pz]: Vec3): Vec3 {
+  const [u, v] = local(washroom, px, pz)
+  return [u, height, v]
+}
 
 function guest(position: Vec3) {
   return createPlayer(streetLooks[0].style, position, 12)
 }
 
 test('the lawn reaches the open WC entrance, with solid walls and a ceiling for jumps and orbits', () => {
-  expect([x, z]).toEqual([-46.5, -8.4])
+  expect([x, z]).toEqual([layout.wc.x, layout.wc.z])
   expect(indoors(x, z)).toBeFalse()
   expect(walkable(x, z)).toBeTrue()
-  const p: Vec3 = [x, characterSoleHeight, z + depth + 2.5]
+  const p = point(0, depth + 2.5, characterSoleHeight)
   const motion = createPlayerMotion(p)
-  motion.move(1, 0, -5)
+  motion.move(1, -5 * s, -5 * c)
   expect(p[1]).toBeCloseTo(y)
-  expect(p[2]).toBeLessThan(z + depth)
+  expect(roomPosition(p)[2]).toBeLessThan(depth)
   motion.jump()
   motion.move(.21, 0, 0)
   expect(p[1] + characterHeight).toBeLessThan(floor + ceiling)
   motion.move(1, 0, 0)
   expect(p[1]).toBeCloseTo(y)
-  motion.move(2, -5, 0)
-  expect(p[0]).toBeCloseTo(x - half + .19, 2)
-  expect(sweepBuilding([x, 1, z], [x, 1, z + 8], .18)).toBe(1)
+  motion.move(2, -5 * c, 5 * s)
+  expect(roomPosition(p)[0]).toBeCloseTo(-half + .19, 2)
+  expect(sweepBuilding([x, 1, z], point(0, 8, 1), .18)).toBe(1)
   expect(sweepBuilding([x, 1, z], [x, 6, z], .18)).toBeLessThan(.45)
-  expect(sweepBuilding([x, 1, z], [x - 7, 1, z], .18)).toBeLessThan(.8)
+  expect(sweepBuilding([x, 1, z], point(-7, 0, 1), .18)).toBeLessThan(.8)
 })
 
 test('all four cubicles swing both ways, self-close, and allow sitting and flushing without getting stuck', () => {
   expect(stalls).toHaveLength(4)
   for (const stall of stalls) {
-    const p: Vec3 = [stall.outlet[0], y, z + 1.8]
+    const p = point(stall.u, 1.8)
     const player = guest(p), motion = createPlayerMotion(p)
     const used: number[] = []
     const wc = createWashroomActions(player, new Map(), i => used.push(i), new AbortController().signal, () => true)
     expect(wc.prompt()).toBeUndefined()
-    const door = stall.room.door
-    const a: Vec3 = [door[0], 1, door[1] + 1], b: Vec3 = [door[0], 1, door[1] - 1]
+    const a = point(stall.doorU, stallFront + 1, 1), b = point(stall.doorU, stallFront - 1, 1)
     expect(motion.stallDoors.sweep(a, b, .18)).toBeLessThan(.5)
     expect(motion.stallDoors.state()[stall.index * 3 + 1]).toBe(0)
-    motion.move(1.3, 0, -5)
+    motion.move(1.3, -5 * s, -5 * c)
     expect(motion.stallDoors.state()[stall.index * 3 + 1]).toBeGreaterThan(.7)
     expect(motion.stallDoors.state()[stall.index * 3 + 2]).toBe(1)
     expect(nearbyFixture(p)).toBe(stall)
-    expect(p[2]).toBeGreaterThan(stall.seat[2] + .4)
+    expect(roomPosition(p)[2]).toBeGreaterThan(roomPosition(stall.seat)[2] + .4)
     expect(wc.prompt()).toEqual({ label: 'Use toilet', actionable: true })
     expect(wc.interact()).toBeTrue()
     expect(player.seatPose).toBe('chair')
@@ -78,8 +89,8 @@ test('all four cubicles swing both ways, self-close, and allow sitting and flush
     expect(used).toEqual([stall.index])
     wc.update(.02)
     expect(wc.water.size).toBe(0)
-    motion.move(.73, 0, 5)
-    expect(p[2]).toBeGreaterThan(z + stallFront)
+    motion.move(.73, 5 * s, 5 * c)
+    expect(roomPosition(p)[2]).toBeGreaterThan(stallFront)
     expect(motion.stallDoors.state()[stall.index * 3 + 1]).toBeLessThan(-.7)
     expect(cubicleCamera(p, eye, target, false)).toBeFalse()
   }
@@ -92,8 +103,11 @@ test('standing by movement still allows flushing and another occupant wins a sea
   wc.interact()
   wc.stand()
   expect(wc.prompt()).toEqual({ label: 'Flush toilet', actionable: true })
-  p[2] = z
+  const aisle = point(stall.u, 0)
+  p[0] = aisle[0]
+  p[2] = aisle[2]
   wc.update(.01)
+  p[0] = stall.beside.x
   p[2] = stall.beside.z
   wc.interact()
   expect(player.seated).toBeTrue()
@@ -109,25 +123,26 @@ test('standing by movement still allows flushing and another occupant wins a sea
 test('all three taps align the hands, run for three seconds and release the arms on movement', () => {
   expect(taps).toHaveLength(3)
   for (const tap of taps) {
-    const p: Vec3 = [tap.beside.x - .3, y, tap.beside.z + .16]
+    const p = point(sinkX - sink.reach - .3, tap.v + .16)
     const player = guest(p), used: number[] = []
     const wc = createWashroomActions(player, new Map(), i => used.push(i), new AbortController().signal, () => true)
-    expect(nearbyFixture([x + half + .32, y, p[2]])).toBeUndefined()
+    expect(nearbyFixture(point(half + .32, tap.v))).toBeUndefined()
     expect(nearbyFixture([p[0], y + 1, p[2]])).toBeUndefined()
     expect(wc.prompt()).toEqual({ label: 'Wash hands', actionable: true })
     wc.interact()
     expect(p).toEqual([tap.beside.x, y, tap.beside.z])
     expect(floorAt(p[0], p[2], .19)).toBe(floor)
-    expect(player.turn).toBe(Math.PI / 2)
+    expect(player.turn).toBeCloseTo(washroom.turn + Math.PI / 2)
     expect(used).toEqual([tap.index])
     wc.update(.4)
     expect(player.handWashTime).toBe(.4)
     const eye: Vec3 = [0, 0, 0], target: Vec3 = [0, 0, 0], camera = createCameraMatrix()
     wc.camera(eye, target)
-    expect(eye[2]).toBeLessThan(z + depth)
-    updateCameraMatrix(camera, eye, target, 1366, 768, 1, 600)
-    expect(boundsInFrustum(camera.frustum, x - washroom.opening, floor, z + depth, x + washroom.opening, floor + 2.65, z + depth + .2)).toBeFalse()
-    p[0] -= .11
+    expect(roomPosition(eye)[2]).toBeLessThan(depth)
+    updateCameraMatrix(camera, roomPosition(eye), roomPosition(target), 1366, 768, 1, 600)
+    expect(boundsInFrustum(camera.frustum, -washroom.opening, floor, depth, washroom.opening, floor + 2.65, depth + .2)).toBeFalse()
+    p[0] -= .11 * c
+    p[2] += .11 * s
     wc.update(2.59)
     expect(player.handWashTime).toBeUndefined()
     expect(wc.water.has(tap)).toBeTrue()
@@ -138,11 +153,11 @@ test('all three taps align the hands, run for three seconds and release the arms
 
 test('hands and sleeves clear the sink rim on the way to and from the water', async () => {
   const draw = createPartyDraw(await testRig(), [], [])
-  const tap = taps[1], front = x + half - .76
+  const tap = taps[1], front = half - .76
   for (const [bodyIndex, mode] of ['sleeveless', 'pullover'].entries()) {
     const style = { ...defaultPlayerStyle, bodyIndex, hairIndex: 0, topStyleIndex: topColors.findIndex(c => c.mode === mode) }
     const player = createPlayer(style, [tap.beside.x, y, tap.beside.z], 12)
-    player.turn = Math.PI / 2
+    player.turn = washroom.turn + Math.PI / 2
     // Sample both transitions and opposing strokes, including the thickness of the rendered cuffs.
     for (const t of [.1, .14, .17, .22, .3, .39, .52, .65, 1.5, 2.7, 2.78, 2.83, 2.86, 2.9]) {
       player.handWashTime = t
@@ -150,9 +165,10 @@ test('hands and sleeves clear the sink rim on the way to and from the water', as
       let lowest = Infinity, atSpout = -Infinity
       for (let i = 0; i < vertices.length; i += 11) {
         const px = vertices[i], height = vertices[i + 1] - floor, pz = vertices[i + 2]
-        if (px < front || height < .49) continue // Feet can extend beneath the vanity.
+        const [u, v] = local(washroom, px, pz)
+        if (u < front || height < .49) continue // Feet can extend beneath the vanity.
         lowest = Math.min(lowest, height)
-        if (Math.abs(px - tap.outlet[0]) < .04 && Math.abs(pz - tap.outlet[2]) < .04) atSpout = Math.max(atSpout, height)
+        if (Math.abs(u - sinkX) < .04 && Math.abs(v - tap.v) < .04) atSpout = Math.max(atSpout, height)
       }
       expect(lowest).toBeGreaterThan(sink.rim)
       expect(atSpout).toBeLessThan(sink.spout)

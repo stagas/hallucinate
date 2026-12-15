@@ -4,7 +4,8 @@ import { characterSoleHeight } from '../src/character-data.ts'
 import { streetLooks } from '../src/character-style.ts'
 import { sweepBuilding } from '../src/entrance-camera.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
-import { openAirPlacement } from '../src/open-air.ts'
+import { layout } from '../src/layout.ts'
+import { openAirScreen, stageLocal } from '../src/open-air.ts'
 import { growTree } from '../src/tree-geometry.ts'
 import { rotateTree, tree, uplights } from '../src/tree-site.ts'
 import { anchors, besideSwing, createTreeSwing, onSwingArc, swing, swingPosition } from '../src/tree-swing.ts'
@@ -13,10 +14,16 @@ import { walkable } from '../src/venue.ts'
 
 test('the tree stands on the left when walking out, blocking movement and camera rays through its trunk', () => {
   const { x, z, radius } = tree
-  expect([x, z, tree.scale]).toEqual([21.5, 23.7, .7])
+  expect([x, z, tree.scale]).toEqual([layout.tree.x, layout.tree.z, .7])
+  expect(x).toBeGreaterThan(0)
   expect(swing.pivot - swing.length).toBeCloseTo(.65)
   for (const seat of anchors) {
-    expect(seat.turn).toBeCloseTo(Math.atan2(openAirPlacement.x - seat.x, openAirPlacement.z - seat.z), 5)
+    // A ray in the rider's direction should hit the middle of the stage screen.
+    const [u, v] = stageLocal(seat.x, seat.z)
+    const [nextU, nextV] = stageLocal(seat.x + Math.sin(seat.turn), seat.z + Math.cos(seat.turn))
+    expect(nextV).toBeLessThan(v)
+    const hit = u + (nextU - u) * v / (v - nextV)
+    expect(Math.abs(hit)).toBeLessThan(openAirScreen.half / 2)
   }
   expect(walkable(x, z)).toBeFalse()
   const p: Vec3 = [x, characterSoleHeight, z - 5]

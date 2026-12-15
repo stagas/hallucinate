@@ -17,6 +17,8 @@ import {
 } from './chat-protocol.ts'
 import type { PlaybackSchedule } from './club-playback.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from './door-protocol.ts'
+import { createGuestMotion, type GuestEvents } from './guest-motion.ts'
+import { decodeGuests, guestPacket } from './guest-trips.ts'
 import { createLocalBalls } from './local-balls.ts'
 import { deepWater } from './island.ts'
 import { mix, smoothAngle } from './math.ts'
@@ -43,15 +45,13 @@ import {
 import { createSprays } from './sprays.ts'
 import { anchors, createTreeSwing, nearestSwing } from './tree-swing.ts'
 import type { Player, Vec3 } from './types.ts'
-import { type Fixture, fixtures, stallAt } from './washroom.ts'
+import { fixtures, stallAt } from './washroom.ts'
 import { ballRepair, createSharedCrowd, crowdBit, crowdHash, crowdPacket, crowdSnapshot, encodeNudges, repairRequest, worldCheck } from './world-sync.ts'
 
-type Events = {
+type Events = GuestEvents & {
   admin: (reply?: AdminReply) => void
   playback: (schedule: PlaybackSchedule) => void
   rejoin: () => void
-  useWater: (fixture: Fixture, peer: Player) => void
-  pushDoor: (index: number, angle: number) => void
   status: (online: number) => void
   message: (message: ChatMessage, history: boolean) => void
   reset: () => void
@@ -60,10 +60,12 @@ type Events = {
 type Peer = Player & { goal: Vec3; heading: number; moving: boolean; jump?: number }
 const motionInterval = 1000 / 15
 
-export function connect(local: Player, nickname: string, crowd: Player[], restored: boolean, events: Events, signal: AbortSignal) {
+export function connect(local: Player, nickname: string, visibleCrowd: Player[], restored: boolean, events: Events, signal: AbortSignal) {
   const peers = new Map<number, Peer>(), names = new Map<number, string>()
   const swings = anchors.map(createTreeSwing)
+  const crowd = visibleCrowd.slice()
   const shared = createSharedCrowd(crowd)
+  const guests = createGuestMotion(visibleCrowd, crowd, shared, local, peers, swings, events)
   const beach = createLocalBalls(shared.world)
   const sprays = createSprays()
   let localSpray = 0
@@ -169,6 +171,8 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       const view = new DataView(event.data)
       const type = view.getUint8(0)
       switch (type) {
+        case guestPacket:
+          return guests.receive(decodeGuests(view), performance.now() / 1000)
         case crowdPacket:
         case crowdSnapshot:
           shared.receive(view, pending)
@@ -252,6 +256,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       pending.clear()
       repairCrowd = false
       beach.reset()
+      guests.reset()
       self = 0
       events.admin()
       for (const swing of swings) if (swing.rider) swing.release(swing.rider)
@@ -325,6 +330,7 @@ export function connect(local: Player, nickname: string, crowd: Player[], restor
       return true
     },
     update(stamp: number, dt: number) {
+      guests.update(stamp / 1000, dt)
       const motion = beach.update(dt, local.position, local.seated ? 1.15 : characterHeight)
       if (motion) next = 0
       send(stamp)

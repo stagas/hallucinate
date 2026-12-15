@@ -3,7 +3,7 @@ import { createSwingDoorPhysics, type DoorObstacle } from './swing-doors.ts'
 import type { Player, Vec3 } from './types.ts'
 import { stallAt, stallFront, stalls, washroom } from './washroom.ts'
 
-export function createStallDoors(position: Vec3, send?: (index: number, angle: number) => void) {
+export function createStallDoors(position: Vec3, send?: (index: number, angle: number) => void, crowd: readonly Player[] = []) {
   const hinges = stalls.map(({ index, room }) => {
     const door = createSwingDoorPhysics(1, (_, angle) => send?.(index + 2, angle))
     door.update(room, position, 0, false, position, 0)
@@ -43,6 +43,11 @@ export function createStallDoors(position: Vec3, send?: (index: number, angle: n
           const stall = stallAt(peer.position[0], peer.position[2])
           if (stall) uniforms[stall.index * 3 + 2] = 1
         }
+      }
+      for (const actor of crowd) {
+        if (!actor.roaming) continue
+        const stall = stallAt(actor.position[0], actor.position[2])
+        if (stall) uniforms[stall.index * 3 + 2] = 1
       }
       return uniforms
     },

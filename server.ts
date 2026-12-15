@@ -1,6 +1,8 @@
 import type { ServerWebSocket } from 'bun'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { resolve, sep } from 'node:path'
+import { createCrowdLife } from './server/crowd-life.ts'
+import { encodeGuests } from './src/guest-trips.ts'
 import { openBallStorage } from './server/ball-storage.ts'
 import { partyDancers } from './src/actors.ts'
 import { clearSpot } from './src/crowd-motion.ts'
@@ -57,6 +59,17 @@ const lastSkip = { hall: 0, openAir: 0 }
 const members = new Map<number, Session>()
 const dancers = partyDancers()
 const shared = createSharedCrowd(dancers)
+const guests = createCrowdLife(dancers, shared, (x, z) => {
+  for (const { state } of members.values()) {
+    if (state && (protocolToScene(state.x) - x) ** 2 + (protocolToScene(state.y) - z) ** 2 < 1.5 ** 2) return true
+  }
+  return false
+})
+// Keep the room clock still while the party is empty.
+let guestTime = 0, resumedAt = 0
+function roomTime() {
+  return guestTime + (performance.now() - resumedAt) / 1000
+}
 const { balls, save: saveBalls } = openBallStorage()
 let nextBallSave = 0
 let ballTimer: ReturnType<typeof setInterval> | undefined
@@ -70,9 +83,15 @@ function stopBalls() {
 
 function updateBalls() {
   // Silent replica for SQLite and guests joining mid-flight.
+  const impacts = guests.updateBalls(roomTime(), balls)
+  if (impacts) {
+    server.publish(room, encodeBalls(balls, impacts))
+    nextBallSave = 0
+  }
+  if (!impacts && !balls.some(ball => ball.active)) return
   stepBeachBalls(balls, 3, shared.world)
   // Checkpoint on launch and once per second during long drifts.
-  if (!balls.some(ball => ball.active)) stopBalls()
+  if (!balls.some(ball => ball.active)) saveBalls()
   else if (Date.now() >= nextBallSave) {
     nextBallSave = Date.now() + 1000
     saveBalls()
@@ -94,9 +113,11 @@ function join(ws: ServerWebSocket<Session>, state: SpawnPacket) {
   ws.sendBinary(encodeRoomState({ selfId: id, room: 0, players: Array.from(members.values()).flatMap(peer => peer.state ?? []) }))
   ws.sendBinary(new Uint8Array([S_ADMIN, ws.data.admin ? adminReply.ready : adminReply.locked]))
   ws.sendBinary(shared.snapshot())
+  if (!members.size) resumedAt = performance.now()
+  ws.sendBinary(encodeGuests(guests.snapshot(roomTime())))
   ws.sendBinary(encodeBalls(balls))
   // Resume only after the first returning guest gets the exact saved pose.
-  if (!members.size && balls.some(ball => ball.active)) ballTimer = setInterval(updateBalls, ballInterval)
+  if (!members.size) ballTimer = setInterval(updateBalls, ballInterval)
   for (const peer of members.values()) if (peer.name) ws.sendBinary(encodeNickname(peer.id, peer.name))
   for (const message of chatHistory(room)) ws.sendBinary(encodeChatMessage(message, true))
   for (const [index, push] of doorPushes) {
@@ -123,7 +144,7 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
       const actor = dancers[index]
       if (!actor || accepted.has(index) || rejected.has(index)) throw new Error('Invalid dancer')
       const [px, py, pz] = actor.position
-      if (Math.hypot(px - x, pz - z) > 1 || Math.hypot(protocolToScene(state.x) - px, protocolToScene(state.y) - pz) > 1.6
+      if (guests.active.has(index) || Math.hypot(px - x, pz - z) > 1 || Math.hypot(protocolToScene(state.x) - px, protocolToScene(state.y) - pz) > 1.6
         || Math.abs(protocolToScene(state.height) - py) > 1.8 || !clearSpot(dancers, actor, x, z)) {
         rejected.add(index)
         return
@@ -161,11 +182,9 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
     })
     for (const [i, ball] of updates) balls[i] = ball
     ws.publish(room, encodeBalls(balls, view.getUint8(1)))
-    if (!ballTimer) {
-      ballTimer = setInterval(updateBalls, ballInterval)
-      saveBalls()
-      nextBallSave = Date.now() + 1000
-    }
+    // Checkpoint the first simulated step as well as the final disconnect.
+    // The opening contact itself can still be resting on the ground.
+    nextBallSave = 0
     return
   }
   if (type === C_HEARTBEAT && view.byteLength === 1) return
@@ -366,11 +385,20 @@ const server = Bun.serve({
     close(ws) {
       releaseSeat(ws.data.id)
       sessions.delete(ws.data.id)
-      if (members.delete(ws.data.id)) server.publish(room, encodeLeave(ws.data.id))
+      if (members.delete(ws.data.id)) {
+        if (!members.size) guestTime = roomTime()
+        server.publish(room, encodeLeave(ws.data.id))
+      }
       if (!members.size && ballTimer) stopBalls()
     }
   }
 })
+setInterval(() => {
+  if (!members.size) return
+  const update = guests.tick(roomTime())
+  if (guests.moved.size) server.publish(room, encodeNudges(dancers, guests.moved))
+  server.publish(room, encodeGuests(update))
+}, 500)
 setInterval(() => {
   if (members.size) server.publish(room, encodeWorldCheck(dancers, balls))
 }, checkInterval)

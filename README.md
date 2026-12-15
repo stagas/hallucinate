@@ -1,6 +1,8 @@
 # Party
 
-Party is a multiplayer WebGL2 club based on Outlaw Berlin. The main hall has 144 dancers and two staffed bars. Push through the double doors between the bars and follow the grass paths to the second stage, where 132 dancers fan out around the steps. Everyone starts with the same seeded dancers. Nudges take effect immediately and the room shares only the dancers that moved. Bartenders follow their own local routes. Only connected players count as online and participate in global chat.
+Party is a multiplayer WebGL2 club based on Outlaw Berlin. The main hall has two staffed bars. Push through the double doors between them and follow the grass paths to the outdoor stage and bar. The 286 guests move between dance floors, take dance breaks, order drinks, sit on couches, ride the swings, visit the WC and occasionally swim at a nearby beach. Only connected players count as online and participate in global chat.
+
+The server picks trips and dances in `server/crowd-life.ts`. Adjust `frequency` there to change the mix of outings. Each room starts with guests already visiting the different areas. The server plans one route at a time against a shared map of the scenery and sends timed waypoints. Clients animate up to 20 guests on outings or changing spots while the other dancers stay in batches. Nudges still take effect immediately. Bartenders follow their own local routes.
 
 The timber pavilion across from the doors has a dance floor, a staffed counter with six stools and two sofa lounges. Eleven more seating groups surround the courtyard. Approach a cushion from the front and press E or tap × to sit or stand. The couches use the CityVibe bench poses. Click or tap a drink on the shelves to post it in chat.
 
@@ -8,7 +10,7 @@ Follow the path to the neon WC at **−46.5, −8.4**. Walk through a cubicle do
 
 Follow the lawn down to the beach to change into swimwear in your outfit colours. Wade through the first two metres of shallows, then swim up to 30 metres from shore. Stop in deeper water to tread water. Return to the grass to change back.
 
-Walk or run into one of the three large beach balls outside the club doors to send it into the air. Swimmers can volley them back toward shore. Each player simulates the flight locally. Players send hits and joining guests receive displaced dancers and current ball positions and velocities. Balls bounce off dancers where they moved. Every five seconds the server sends a 17-byte checksum message. A client that detects drift requests the affected balls or the displaced dancers. The server saves their positions and motion in `beach-balls.sqlite` under `PARTY_STORAGE`. They pause when the last player leaves and resume when someone returns.
+Walk or run into one of the three large beach balls outside the club doors to send it into the air. Swimmers can volley them back toward shore. Each player simulates the flight locally. Players send their own hits. The server sends hits from passing guests. Joining players receive displaced dancers, ongoing trips and current ball positions and velocities. Balls bounce off dancers where they moved. Every five seconds the server sends a 17-byte checksum message. A client that detects drift requests the affected balls or the displaced dancers. The server saves their positions and motion in `beach-balls.sqlite` under `PARTY_STORAGE`. They pause when the last player leaves and resume when someone returns.
 
 The venue sits 2.6 metres above the sea. [src/island.ts](src/island.ts) defines the shoreline with a closed curve through world coordinates. The beach extends 13 metres inland and the swim limit follows the nearest stretch of coast. Keep all stage and furniture footprints inside the flat lawn when moving them.
 

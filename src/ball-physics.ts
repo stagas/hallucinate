@@ -77,16 +77,29 @@ export function createBallGrid(dancers: readonly Player[]) {
   })
   return {
     grid,
-    move(index: number) {
+    move(index: number, [x, y, z] = dancers[index].position) {
       const body = bodies[index]
-      if (!body) return
-      const [x, y, z] = dancers[index].position
+      if (indoors(x, z)) {
+        if (body) add(body, grid, true)
+        bodies[index] = undefined
+        return
+      }
+      if (!body) {
+        if (dancers[index]?.crowdDancer) {
+          bodies[index] = { x, z, radius: .32, top: y + 1.65, dancer: index }
+          add(bodies[index], grid)
+        }
+        return
+      }
       if (body.x === x && body.z === z && body.top === y + 1.65) return
-      add(body, grid, true)
+      const pad = r + body.radius
+      const changed = cell(body.x - pad) !== cell(x - pad) || cell(body.x + pad) !== cell(x + pad)
+        || cell(body.z - pad) !== cell(z - pad) || cell(body.z + pad) !== cell(z + pad)
+      if (changed) add(body, grid, true)
       body.x = x
       body.z = z
       body.top = y + 1.65
-      add(body, grid)
+      if (changed) add(body, grid)
     }
   }
 }
@@ -96,21 +109,23 @@ export function seededBallGrid() {
   return initialGrid ??= createBallGrid(partyDancers())
 }
 
+export function hitBeachBall(ball: Ball, x: number, y: number, z: number, height = characterHeight) {
+  const { position: p, velocity: v } = ball
+  if (!separateBall(p, x, y, z, height)) return false
+  const dx = p[0] - x, dz = p[2] - z, d = Math.hypot(dx, dz)
+  const nx = d ? dx / d : 0, nz = d ? dz / d : 1
+  // A runner can catch up with a rising ball. Carry it ahead without
+  // re-launching it every tick or adding the player's speed to the impulse.
+  v[0] = nx * 5.6
+  v[2] = nz * 5.6
+  if (v[1] < 2) v[1] = 7
+  ball.active = true
+  return true
+}
+
 export function hitBeachBalls(balls: Ball[], x: number, y: number, z: number, height = characterHeight) {
   let hit = false
-  for (const ball of balls) {
-    const { position: p, velocity: v } = ball
-    if (!separateBall(p, x, y, z, height)) continue
-    const dx = p[0] - x, dz = p[2] - z, d = Math.hypot(dx, dz)
-    const nx = d ? dx / d : 0, nz = d ? dz / d : 1
-    // A runner can catch up with a rising ball. Carry it ahead without
-    // re-launching it every tick or adding the player's speed to the impulse.
-    v[0] = nx * 5.6
-    v[2] = nz * 5.6
-    if (v[1] < 2) v[1] = 7
-    ball.active = true
-    hit = true
-  }
+  for (const ball of balls) if (hitBeachBall(ball, x, y, z, height)) hit = true
   return hit
 }
 

@@ -94,7 +94,8 @@ export function clearSpot(actors: Player[], actor: Player, x: number, z: number)
 
 // CityVibe pedestrian-paths.ts, for the club's on-foot NPCs.
 function nudgePedestrian(person: Player, from: Vec3, to: Point, neighbors: Player[]) {
-  if (person.seated) return false
+  // A traveler is still solid, but a stride must not move their saved dance spot.
+  if (person.seated || person.roaming) return false
   const p = person.position
   const dx = to[0] - from[0], dz = to[1] - from[2]
   const x = p[0] - from[0], z = p[2] - from[2]

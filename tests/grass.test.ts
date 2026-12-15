@@ -2,10 +2,11 @@ import { expect, test } from 'bun:test'
 import { createCrowd } from '../src/actors.ts'
 import { buddha } from '../src/buddha.ts'
 import { createCameraMatrix, updateCameraMatrix } from '../src/camera-matrix.ts'
-import { kiosk, lounges, rugHalf } from '../src/courtyard.ts'
+import { fireLounge, kiosk, lounges, rugHalf } from '../src/courtyard.ts'
 import { buildGrassField } from '../src/grass-field.ts'
 import { danceWear } from '../src/grass-paths.ts'
 import { grassLayers, patchStride, visiblePatches } from '../src/grass.ts'
+import { world } from '../src/layout.ts'
 import { danceFan, deckFront, stageLocal, stagePoint } from '../src/open-air.ts'
 import { rotateTree, tree, uplights } from '../src/tree-site.ts'
 import { anchors } from '../src/tree-swing.ts'
@@ -72,7 +73,7 @@ test('worn paths curve through taller grass and lighter shortcuts stay greener',
   expect(map[shortcut + 3]).toBeLessThan(230)
   expect(map[main + 1]).toBeGreaterThan(map[main])
   expect(map[main] / map[main + 1]).toBeGreaterThan(map[shortcut] / map[shortcut + 1])
-  expect(heightAt(kiosk.x + kiosk.depth + 1.5, kiosk.z)).toBeLessThan(230)
+  expect(heightAt(...world(kiosk, 0, -kiosk.depth - 1.5))).toBeLessThan(230)
   expect(heightAt(bonfire.x - 4.3, bonfire.z)).toBeLessThan(230)
   expect(heightAt(buddha.x - 2.3, buddha.z - 2)).toBeLessThan(230)
   for (const { x, z } of anchors) expect(heightAt(x, z)).toBeLessThan(230)
@@ -95,11 +96,15 @@ test('outdoor footprints cast a dark edge that fades through shorter, worn grass
     expect(worn).toBeLessThan(220)
   }
   check(0, 0, 0, 1)
-  check(kiosk.x + kiosk.depth, kiosk.z, 1, 0)
-  check(washroom.x, washroom.z + washroom.depth + 1.28, 0, 1)
+  check(...world(kiosk, 0, -kiosk.depth), -kiosk.s, -kiosk.c)
+  check(...world(washroom, 0, washroom.depth + 1.28), washroom.s, washroom.c)
   check(tree.x + tree.radius, tree.z, 1, 0)
   check(buddha.x - buddha.radius, buddha.z, -1, 0)
-  check(bonfire.x - bonfire.paving, bonfire.z, -1, 0)
+  // Sample the grass between the couches, clear of the upholstery shadows.
+  for (const turn of fireLounge.turns) {
+    const dx = Math.sin(turn + Math.PI / 4), dz = Math.cos(turn + Math.PI / 4)
+    check(bonfire.x + dx * bonfire.paving, bonfire.z + dz * bonfire.paving, dx, dz)
+  }
   for (const { x, z, y, turns } of lounges) {
     if (y) continue
     const dx = Math.sin(turns[0]), dz = Math.cos(turns[0])
@@ -116,7 +121,7 @@ test('outdoor footprints cast a dark edge that fades through shorter, worn grass
 test('the statue and outdoor carpets match the warm grass at the bar', () => {
   function compare(x: number, z: number, dx: number, dz: number) {
     for (const distance of [.15, 1.65]) {
-      const bar = pixel(kiosk.x + kiosk.depth + distance, kiosk.z)
+      const bar = pixel(...world(kiosk, 0, -kiosk.depth - distance))
       const sample = pixel(x + dx * distance, z + dz * distance)
       for (let c = 0; c < 3; c++) expect(Math.abs(map[sample + c] - map[bar + c])).toBeLessThan(12)
     }
@@ -134,8 +139,12 @@ test('grass stays clear of the club, bar, rugs and tree fixtures', () => {
   expect(heightAt(buddha.x, buddha.z)).toBe(0)
   expect(heightAt(bonfire.x, bonfire.z)).toBe(0)
   expect(heightAt(bonfire.x + bonfire.paving, bonfire.z)).toBe(0)
-  expect(heightAt(bonfire.x + 2.45, bonfire.z + 2.45)).toBe(0)
-  expect(heightAt(kiosk.x + kiosk.depth / 2, kiosk.z)).toBe(0)
+  for (const turn of fireLounge.turns) {
+    const x = bonfire.x - fireLounge.sofaRadius * Math.sin(turn)
+    const z = bonfire.z - fireLounge.sofaRadius * Math.cos(turn)
+    expect(heightAt(x, z)).toBe(0)
+  }
+  expect(heightAt(...world(kiosk, 0, -kiosk.depth / 2))).toBe(0)
   for (const { x, z, turns } of lounges) {
     const s = Math.sin(turns[0]), c = Math.cos(turns[0])
     expect(heightAt(x, z)).toBe(0)

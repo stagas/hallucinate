@@ -237,6 +237,9 @@ export async function start() {
       if (index < 2) controls.hinges.receivePush(index, angle, player.position)
       else controls.stallDoors.receive(index - 2, angle)
     },
+    order(index, actor, drink) {
+      bubbles.order(index, actor, drink)
+    },
     useWater(fixture, peer) {
       controls.restroom.start(fixture, peer)
     },

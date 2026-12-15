@@ -142,6 +142,7 @@ export type Player = {
   animationTime?: number
   waveStartedAt?: number
   crowdDancer?: boolean
+  roaming?: boolean
   blendSwimPose?: boolean
   turn: number
   motionBlend: number

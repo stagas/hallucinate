@@ -2,7 +2,7 @@ import { characterHeight } from './character-data.ts'
 import type { Point, Quat, Vec3 } from './types.ts'
 
 export const ballRadius = .9
-export const ballStarts: Point[] = [[-3.6, 12.5], [1.8, 8.6], [4.3, 15.8]]
+export const ballStarts: Point[] = [[-3.6, 12.5], [1.8, 8.6], [3.8, 16.6]]
 export const ballPacket = 21
 export const ballInterval = 50
 

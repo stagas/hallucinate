@@ -86,7 +86,7 @@ function dancerSpawner(guests: Player[], random: () => number) {
   }
 }
 
-// Ambient dancers have stable outfits, locations and clip IDs across clients.
+// Ambient dancers start with the same outfits, home spots and clips on every client.
 // They never occupy a multiplayer ID or appear in chat or the online count.
 export const indoorDancerCount = 144, stageDancerCount = 132
 export function createCrowd(openAir = false) {

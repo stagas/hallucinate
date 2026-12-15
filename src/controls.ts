@@ -75,7 +75,7 @@ export function createControls(
     }),
     () => characterHeight * player.resolvedStyle.age.size,
     createSwingDoorPhysics(2, network.pushDoor),
-    createStallDoors(p, network.pushDoor),
+    createStallDoors(p, network.pushDoor, crowd),
     network.balls
   )
   const restroom = createWashroomActions(player, network.peers, network.useWater, signal, network.muted)
@@ -178,6 +178,7 @@ export function createControls(
     const swing = currentSwing()
     if (player.seated) stand()
     else if (motion.airTime === undefined && swing.near(p)) {
+      if (swing.rider?.roaming) swing.release(swing.rider)
       if (swing.rider) return
       // Ignore the last approach stride until a new movement input.
       stopMoving()
@@ -422,7 +423,7 @@ export function createControls(
     const action = airTime === undefined && restroom.prompt()
     if (action) return action
     if (swing.rider === player) return prompts.getOff
-    if (airTime === undefined && swing.near(p)) return swing.rider ? prompts.swingOccupied : prompts.swing
+    if (airTime === undefined && swing.near(p)) return swing.rider && !swing.rider.roaming ? prompts.swingOccupied : prompts.swing
     if (seat === buddha.seat.position) return prompts.lap
     if (player.seated) return prompts.stand
     if (seat) return prompts.sit

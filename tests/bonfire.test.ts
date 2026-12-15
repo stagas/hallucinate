@@ -3,6 +3,7 @@ import { characterSoleHeight } from '../src/character-data.ts'
 import { buildCourtyard } from '../src/courtyard-mesh.ts'
 import { availableSeat, fireLounge, standBesideSeat, yardSeats } from '../src/courtyard.ts'
 import { sweepBuilding } from '../src/entrance-camera.ts'
+import { layout } from '../src/layout.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import type { Vec3 } from '../src/types.ts'
 import { floorAt, walkable } from '../src/venue.ts'
@@ -11,7 +12,7 @@ import { bonfire } from '../src/yard-obstacles.ts'
 const { x, z, radius } = bonfire
 
 test('each of the four couches seats three guests facing the fire with space to stand up', () => {
-  expect([x, z]).toEqual([39.3, 22.5])
+  expect([x, z]).toEqual([layout.fireLounge.x, layout.fireLounge.z])
   const seats = yardSeats.filter(({ position: p }) => Math.hypot(p[0] - x, p[2] - z) < 5)
   expect(seats).toHaveLength(12)
   expect(fireLounge.turns).toHaveLength(4)
@@ -33,11 +34,16 @@ test('each of the four couches seats three guests facing the fire with space to 
 
 test('the gaps lead onto the paving and movement stops at the metal rim', () => {
   expect(walkable(x, z)).toBeFalse()
-  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+  for (const turn of fireLounge.turns) {
+    const dx = Math.sin(turn + Math.PI / 4), dz = Math.cos(turn + Math.PI / 4)
     const p: Vec3 = [x + 5 * dx, characterSoleHeight, z + 5 * dz]
-    createPlayerMotion(p).move(2, -dx * 5, -dz * 5)
+    const motion = createPlayerMotion(p)
+    motion.move(1, -dx * 5, -dz * 5)
     expect(p[1]).toBeCloseTo(characterSoleHeight + bonfire.step)
     expect((p[0] - x) * dx + (p[2] - z) * dz).toBeCloseTo(radius + .19, 1)
+    // Continued pressure can slide along the rim, but never through it.
+    motion.move(1, -dx * 5, -dz * 5)
+    expect(Math.hypot(p[0] - x, p[2] - z)).toBeCloseTo(radius + .19, 1)
   }
   expect(sweepBuilding([x, .4, z - 3], [x, .4, z + 3], .2)).toBeLessThan(.5)
   expect(sweepBuilding([x, 1.5, z - 3], [x, 1.5, z + 3], .2)).toBe(1)
