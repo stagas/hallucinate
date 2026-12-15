@@ -11,12 +11,13 @@ uniform float time;
 uniform bool steady;
 uniform vec3 screen;
 out vec4 pixel;
+#include "./atmosphere.glsl"
 #include "./marquee.glsl"
 
 void main() {
   if (kind == 1) {
     vec2 uv = vec2(.5 + p.x / (screen.x * 2.), (screen.z - p.y) / (screen.z - screen.y));
-    pixel = playing ? vec4(0.) : partyMarquee(uv, (uv - .5) * vec2(1.778, 1.), uv);
+    pixel = playing ? vec4(0.) : marquee(uv, 16. / 9., steady ? 0. : time);
     return;
   }
   if (kind == 7) {
@@ -38,7 +39,7 @@ void main() {
     color = .04 + light * pulse * (1.4 - .54 * step(.84,fract(p.y * 4.)));
   } else {
     vec3 n = normalize(cross(dFdx(p),dFdy(p)));
-    color = tint * (.52 + .41 * max(n.y,0.) + .27 * abs(n.x));
+    color = skylight(tint) * (.52 + .41 * max(n.y,0.) + .27 * abs(n.x));
     color += vec3(.025,.02,.055) + vec3(.07,.012,.06) * max(0., n.y);
   }
   pixel = vec4(color,1.);

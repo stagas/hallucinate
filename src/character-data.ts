@@ -36,7 +36,6 @@ export const characterFeet = [
 export const characterGroundJoints = characterFeet.flat()
 export const pedestrianWalkStride = 1.2
 export const characterHeight = 1.7
-export const characterWaveSeconds = 1.7
 export const picnicHipHeight = 0.14
 export const picnicSeatLift = 0.04
 export const picnicTorsoPitch = (pose: PicnicPose) => pose === 'leaning-back' ? -0.38 : pose === 'knees-up' ? 0.22 : 0.08

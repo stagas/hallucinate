@@ -13,6 +13,7 @@ uniform vec4 kioskFrame;
 uniform vec4 washroomFrame;
 uniform float treeScale;
 uniform float stageTime;
+#include "./atmosphere.glsl"
 #include "./tree-lights.glsl"
 #include "./firelight.glsl"
 uniform vec3 eye;
@@ -33,7 +34,15 @@ vec3 dancerColor(vec3 color, vec3 normal, vec3 world) {
     club = color * (vec3(ambient) + lights) + lights * (.06 + .24 * edge * edge) + vec3(.035,.008,.072);
     if (outside == 0.) return club;
   }
-  vec3 outdoor = color * (vec3(.59,.64,.78) + vec3(.45,.27,.15)*red + .13*normal.y);
+  // Keep faces and outfit colors legible between the pools of stage light.
+  float luma = dot(color, vec3(.21,.72,.07));
+  vec3 vivid = max(vec3(0.), color + .18 * (color - luma));
+  vec3 outdoor = vivid * (vec3(.85,.81,.88) + .16 * normal.y);
+  float moon = max(0., dot(normal, moonDirection));
+  vec3 warm = night ? vec3(.96,.16,.46) : vec3(1.,.43,.22);
+  vec3 cool = night ? vec3(.12,.59,1.) : vec3(.38,.57,.97);
+  outdoor += (warm * red + cool * moon) * (.095 + .32 * color + .4 * edge * edge);
+  if (night) outdoor *= .85;
   vec2 delta = world.xz - stageFrame.xy;
   if (dot(delta,delta) < 1600.) {
     vec2 local = mat2(stageFrame.z, stageFrame.w, -stageFrame.w, stageFrame.z) * delta;

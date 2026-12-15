@@ -1,6 +1,6 @@
-# Party
+# hallucinate
 
-Party is a multiplayer WebGL2 club based on Outlaw Berlin. The main hall has two staffed bars. Push through the double doors between them and follow the grass paths to the outdoor stage and bar. The 286 guests move between dance floors, take dance breaks, order drinks, sit on couches, ride the swings, visit the WC and occasionally swim at a nearby beach. Only connected players count as online and participate in global chat.
+hallucinate is a multiplayer WebGL2 club based on Outlaw Berlin. The main hall has two staffed bars. Push through the double doors between them and follow the grass paths to the outdoor stage and bar. The 286 guests move between dance floors, take dance breaks, order drinks, sit on couches, ride the swings, visit the WC and occasionally swim at a nearby beach. Only connected players count as online and participate in global chat.
 
 The server picks trips and dances in `server/crowd-life.ts`. Adjust `frequency` there to change the mix of outings. Each room starts with guests already visiting the different areas. The server plans one route at a time against a shared map of the scenery and sends timed waypoints. Clients animate up to 20 guests on outings or changing spots while the other dancers stay in batches. Nudges still take effect immediately. Bartenders follow their own local routes.
 
@@ -55,12 +55,15 @@ For a production build run `bun run build` then `bun start`. Bun serves the enti
 | Order at a bar | Click a shelf emoji | Tap a shelf emoji |
 | Global chat | Enter to type or send, Esc to close | Speech bubble and send |
 | Music | Speaker | Speaker |
+| Switch between dusk and night | Moon or sunset beside the speaker | Moon or sunset beside the speaker |
 
-The settings button offers reduced flashing and a frame counter. Both stages use strobe lights. Reduced flashing keeps the colored lights steady, including the windows, and turns off lasers and sky beams. The system reduced-motion preference enables reduced flashing on first use. Your position, nickname, outfit, saved looks and dance are local to this browser. Names are self-selected. Selecting a drink posts its emoji in chat and above your avatar. Global chat is public and the server keeps the latest 100 messages. There is no account system or moderation dashboard.
+The icon beside the speaker shows the current mode. The moon means night and the sunset means dusk. Select it to switch modes. Your browser remembers the setting.
+
+Settings also includes a frame counter and a **Reduce flashing lights** option. Both stages use strobe lights. Reduced flashing keeps the colored lights steady, including the windows, and turns off lasers, sky beams and star twinkling. The system reduced-motion preference enables reduced flashing on first use. Your position, nickname, outfit, saved looks and dance are local to this browser. Names are self-selected. Selecting a drink posts its emoji in chat and above your avatar. Global chat is public and the server keeps the latest 100 messages. There is no account system or moderation dashboard.
 
 ## Music and synchronization
 
-Both stages use the HÖR Berlin playlist. Each stage has its own shuffle, saved start time and queue in SQLite. The server sends both music schedules together. Each client times its dance animations, lights and club windows to playback. Crossing the threshold switches the YouTube player to the corresponding set at full volume, with no fade or distance attenuation. Muting with the speaker button applies to both stages. Tap the speaker or the YouTube play control if autoplay is blocked. An unavailable embed can cause that client to try another queued set. If playback fails the stage continues with an animated sign and the speaker offers retry. YouTube access, embed permissions and browser media rules still apply. Party does not host recordings.
+Both stages use the HÖR Berlin playlist. Each stage has its own shuffle, saved start time and queue in SQLite. The server sends both music schedules together. Each client times its dance animations, lights and club windows to playback. Crossing the threshold switches the YouTube player to the corresponding set at full volume, with no fade or distance attenuation. Muting with the speaker button applies to both stages. Tap the speaker or the YouTube play control if autoplay is blocked. An unavailable embed can cause that client to try another queued set. If playback fails the stage continues with an animated sign and the speaker offers retry. YouTube access, embed permissions and browser media rules still apply. hallucinate does not host recordings.
 
 Movement uses Berlin's versioned binary WebSocket packets, a join snapshot, changed state at up to 15 Hz, interpolation, heartbeat and automatic reconnection. Chat appears over the sender for four seconds. The production reverse proxy needs to forward the original Host and WebSocket upgrade.
 

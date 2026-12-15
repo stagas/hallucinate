@@ -137,10 +137,14 @@ export type SeatedClip = 'benchFemale' | 'benchMale' | 'chair' | 'sleeping'
 
 export type PicnicPose = 'cross-legged' | 'knees-up' | 'side-sit' | 'leaning-back'
 
+export type Gesture =
+  | { kind: 'breakdance'; startedAt: number }
+  | { kind: 'wave'; startedAt: number; releaseAfter: number }
+
 export type Player = {
   position: Vec3
   animationTime?: number
-  waveStartedAt?: number
+  gesture?: Gesture
   crowdDancer?: boolean
   roaming?: boolean
   blendSwimPose?: boolean

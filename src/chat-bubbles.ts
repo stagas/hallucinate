@@ -1,14 +1,17 @@
+import '@fontsource/iansui/400.css'
 import { characterHeight } from './character-data.ts'
 import { characterAges } from './character-style.ts'
 import type { ChatMessage } from './chat-protocol.ts'
-import { emojiReactionFromMessage } from './chat-reactions.ts'
+import { messageEmojis } from './chat-reactions.ts'
 import { wadingDepth } from './island.ts'
+import { smoothstep } from './math.ts'
 import { swing } from './tree-swing.ts'
 import type { Player } from './types.ts'
-import { type WorldOverlay, type WorldOverlayItem } from './world-overlay.ts'
+import { labelArrowHeight, type WorldOverlay, type WorldOverlayItem } from './world-overlay.ts'
 
 type Avatar = Pick<Player, 'position' | 'style' | 'seatPose' | 'mode'>
-type BubbleMessage = ChatMessage & { reaction?: true }
+type Graphic = ReturnType<WorldOverlay['text']>
+type BubbleMessage = ChatMessage & { icons?: true }
 
 type Projection = { epoch: number; x: number; y: number; z: number; keepInView: boolean; visible: boolean; point: { left: number; top: number } }
 type Bubble = {
@@ -18,13 +21,15 @@ type Bubble = {
   name?: string | null
   renderedMessage?: BubbleMessage
   maxWidth?: number
-  graphic?: ReturnType<WorldOverlay['text']>
+  size?: number
+  graphic?: Graphic
   projection: Projection
   particles: ReactionParticle[]
+  flight: number
 }
 type ReactionParticle = {
   item: WorldOverlayItem
-  graphic: ReturnType<WorldOverlay['text']>
+  graphic: Graphic
   start: number
   end: number
   x: number
@@ -32,8 +37,13 @@ type ReactionParticle = {
   size: number
 }
 
-const bubbleDuration = 4000
-const reactionLimit = 8
+const bubbleDuration = 5000
+const iconLimit = 36
+// Each successive emoji takes one path, alternating sides and sizes.
+const iconFlights = [
+  [0, 44], [-.8, 29], [.8, 38], [-.38, 22], [.38, 32],
+  [-1, 41], [1, 24], [.04, 36], [-.6, 25], [.64, 42]
+]
 const headGapPx = 10
 const screenInsetPx = 4
 const headOffsets = characterAges.map(age => characterHeight * age.size)
@@ -120,12 +130,26 @@ function projectLabel(
   return result
 }
 
+function drawIcon(particle: ReactionParticle, t: number, left: number, top: number, width: number) {
+  const { graphic, x, size, rise } = particle
+  // Sprout, wobble as the bubble inflates, then briefly swell and snap shut.
+  const grow = 1 - (1 - Math.min(1, t / .14)) ** 3
+  const swell = .72 + .28 * t + .075 * Math.sin(t * 15) + .13 * smoothstep(.8, .91, t)
+  const scale = size * grow * swell * (1 - smoothstep(.91, 1, t))
+  const spread = Math.min(78, width * .18) * x * (1 - .52 * (1 - t) ** 2)
+  const drift = Math.sin(t * 9 + x * 4) * (3 + t * 5)
+  const cx = left + spread + drift
+  const cy = top - 13 - rise * t * (1.22 - .22 * t)
+  // Shrink around the centre of the glyph, keeping it on its flight path.
+  particle.item.show(cx - graphic.width * scale / 2, cy - graphic.height * scale / 2, graphic, 1, scale)
+}
+
 export function createChatBubbles(overlay: WorldOverlay) {
   const projectionMatrix = new Float32Array(16)
   let projectionEpoch = 0, projectionWidth = NaN, projectionHeight = NaN
   const bubbles = new Map<number, Bubble>()
   const orders = new Map<number, Avatar>()
-  let lastReactionId: number | undefined
+  const iconGraphics = new Map<string, Graphic>()
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
   function bubbleFor(id: number) {
@@ -135,6 +159,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
       label: overlay.createItem(),
       expires: 0,
       particles: [],
+      flight: 0,
       projection: { epoch: -1, x: 0, y: 0, z: 0, keepInView: false, visible: false, point: { left: 0, top: 0 } }
     }
     bubbles.set(id, bubble)
@@ -154,6 +179,30 @@ export function createChatBubbles(overlay: WorldOverlay) {
 
   function expireParticles(bubble: Bubble, stamp: number) {
     while (bubble.particles.length && bubble.particles[0].end <= stamp) bubble.particles.shift()?.item.hide()
+  }
+
+  function launchIcon(bubble: Bubble, emoji: string, now: number) {
+    // All sizes share one transparent, full-size raster per emoji.
+    let graphic = iconGraphics.get(emoji)
+    if (!graphic) {
+      graphic = overlay.text(emoji, { maxWidth: 96, size: 56, weight: 400, lineHeight: 68, color: '#fff' })
+      if (iconGraphics.size >= 128) iconGraphics.delete(iconGraphics.keys().next().value!)
+      iconGraphics.set(emoji, graphic)
+    }
+    const previous = bubble.particles.at(-1)
+    bubble.flight = previous ? (bubble.flight + 1) % iconFlights.length : 0
+    const [x, diameter] = iconFlights[bubble.flight]
+    // Stagger batched clicks without letting a long queue build up.
+    const start = previous ? Math.max(now, Math.min(now + 750, previous.start + 150)) : now
+    bubble.particles.push({
+      item: overlay.createItem(),
+      graphic,
+      start,
+      end: start + bubbleDuration,
+      x,
+      rise: 132 + Math.random() * 36,
+      size: diameter / 56
+    })
   }
 
   // Reserve space for active speech before drawing nearby nicknames.
@@ -193,25 +242,50 @@ export function createChatBubbles(overlay: WorldOverlay) {
       projection.visible = projectLabel(projectionMatrix, x, y, z, width, height, keepInView, projection.point) !== undefined
     }
     if (!projection.visible) return hideBubble(bubble)
-    const maxWidth = Math.min(width * 0.42, 384)
-    if (!bubble.graphic || bubble.name !== nickname || bubble.renderedMessage !== message || bubble.maxWidth !== maxWidth) {
+    if (message?.icons) {
+      const { left, top } = projection.point
+      bubble.label.hide()
+      for (let i = 0; i < bubble.particles.length; i++) {
+        const particle = bubble.particles[i]
+        if (stamp < particle.start) continue
+        if (reducedMotion.matches) {
+          const icon = particle.graphic
+          const columns = Math.min(6, bubble.particles.length)
+          const x = left + (i % columns - (columns - 1) / 2) * 32
+          particle.item.show(x - icon.width / 4, top - icon.height / 2 - Math.floor(i / columns) * 32, icon, 1, .5)
+        } else drawIcon(particle, (stamp - particle.start) / (particle.end - particle.start), left, top, width)
+      }
+      return
+    }
+    const size = message ? (width >= 640 ? 20 : 18) : 12
+    const maxWidth = message ? Math.min(width * 0.78, 432) : Math.min(width * 0.42, 384)
+    if (!bubble.graphic || bubble.name !== nickname || bubble.renderedMessage !== message
+      || bubble.maxWidth !== maxWidth || bubble.size !== size) {
       bubble.name = nickname
       bubble.renderedMessage = message
       bubble.maxWidth = maxWidth
-      bubble.graphic = overlay.text(message?.nickname ? `${message.nickname}:${message.reaction ? '' : ` ${message.text}`}` : nickname ?? '', {
+      bubble.size = size
+      const value = message?.nickname ? `${message.nickname}: ${message.text}` : nickname ?? ''
+      // Re-measure the nickname or caption once its glyphs arrive.
+      if (value && !document.fonts.check('400 1rem Iansui', value)) {
+        document.fonts.load('400 1rem Iansui', value).then(() => {
+          if (bubble.name === nickname && bubble.renderedMessage === message) bubble.graphic = undefined
+        }).catch(() => {}) // Keep the fallback font if loading fails.
+      }
+      bubble.graphic = overlay.text(value, {
         maxWidth,
-        weight: message ? 700 : 600,
-        size: message ? 16 : 12,
-        lineHeight: message ? 22 : 16,
+        weight: 700,
+        size,
+        lineHeight: message ? size * 1.25 : 16,
         color: nicknameColor(message?.nickname ?? nickname ?? ''),
-        appearance: message ? 'speech' : 'nickname',
-        reaction: message?.reaction ? message.text : undefined
+        appearance: message ? 'caption' : 'nickname'
       })
     }
     const { left, top } = projection.point
     const graphic = bubble.graphic
     const x0 = Math.max(screenInsetPx, Math.min(Math.round(left - graphic.width / 2), width - screenInsetPx - graphic.width))
-    let y0 = Math.max(screenInsetPx, top - graphic.height)
+    // The arrow extends into the head gap but counts towards label collisions.
+    let y0 = Math.max(screenInsetPx, top + labelArrowHeight - graphic.height)
     for (let i = 0; i < used; i++) {
       const other = labels[i]
       if (x0 + graphic.width <= other.left || x0 >= other.right || y0 + graphic.height <= other.top || y0 >= other.bottom) continue
@@ -228,54 +302,30 @@ export function createChatBubbles(overlay: WorldOverlay) {
     rect.right = x0 + graphic.width
     rect.bottom = y0 + graphic.height
     bubble.label.show(x0, y0, graphic)
-    if (!message || !bubble.particles.length) return
-    const center = x0 + graphic.width / 2
-    const base = y0 + graphic.height - 4
-    for (const particle of bubble.particles) {
-      if (stamp < particle.start) continue
-      const t = (stamp - particle.start) / (particle.end - particle.start)
-      const opacity = Math.max(0, Math.min(t / 0.08, (1 - t) / 0.32, 1))
-      const scale = particle.size * (0.86 + 0.28 * t)
-      particle.item.show(center + particle.x - 10 * (1 - t), base + 8 - (particle.rise + 8) * t, particle.graphic, opacity, scale)
-    }
   }
 
   return {
     order(index: number, actor: Avatar, text: string) {
       const id = -1 - index
       orders.set(id, actor)
-      this.show({ id, nickname: '', text })
+      this.show({ id, nickname: '', text }, messageEmojis(text))
     },
-    show(message: ChatMessage) {
+    show(message: ChatMessage, emojis: string[] | undefined) {
       const bubble = bubbleFor(message.id)
       const now = performance.now()
-      const emoji = emojiReactionFromMessage(message.text)
-      if (emoji) {
-        const previous = bubble.message
-        const text = lastReactionId === message.id && previous?.reaction && previous.nickname === message.nickname && bubble.expires > now
-          ? [...previous.text.split(' ').slice(-(reactionLimit - 1)), emoji].join(' ')
-          : emoji
-        bubble.message = { ...message, text, reaction: true }
-        if (!reducedMotion.matches) {
-          expireParticles(bubble, now)
-          const graphic = overlay.text(emoji, { maxWidth: 96, size: 24, weight: 400, lineHeight: 32, color: '#fff' })
-          for (let i = 0; i < 8; i++) {
-            const start = now + Math.random() * bubbleDuration * 0.42
-            bubble.particles.push({
-              item: overlay.createItem(),
-              graphic,
-              start,
-              end: start + bubbleDuration * 0.56,
-              x: Math.random() * 96 - 48,
-              rise: 72 + Math.random() * 64,
-              size: 0.6 + Math.random() * 0.9
-            })
-          }
-          bubble.particles.sort((a, b) => a.end - b.end)
-        }
-      } else bubble.message = message
-      bubble.expires = now + bubbleDuration
-      if (message.id >= 0) lastReactionId = emoji ? message.id : undefined
+      if (emojis) {
+        expireParticles(bubble, now)
+        bubble.message = { ...message, icons: true }
+        for (const emoji of emojis.slice(-iconLimit)) launchIcon(bubble, emoji, now)
+        while (bubble.particles.length > iconLimit) bubble.particles.shift()?.item.hide()
+        bubble.expires = bubble.particles.at(-1)!.end
+      } else {
+        for (const particle of bubble.particles) particle.item.hide()
+        bubble.particles.length = 0
+        bubble.message = message
+        const length = Array.from(message.text.replace(/[\s\ufe0f]/g, '')).length
+        bubble.expires = now + Math.max(bubbleDuration, 1000 + length * 360, 1000 + message.text.length * 52)
+      }
     },
     update(
       matrix: Float32Array | undefined,
@@ -335,7 +385,6 @@ export function createChatBubbles(overlay: WorldOverlay) {
       for (const bubble of bubbles.values()) hideBubble(bubble)
       bubbles.clear()
       orders.clear()
-      lastReactionId = undefined
     }
   }
 }

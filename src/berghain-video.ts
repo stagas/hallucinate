@@ -159,10 +159,11 @@ export function youtubeApi() {
 
 const venue = { id: 'berghain', name: 'Berghain', route: berghainPlaybackRoute }
 
-export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal, waitForInput = false) {
+export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal, position?: Vec3) {
   const button = createHudMusicButton()
   button.id = `${venue.id}-music-toggle`
-  let muted = false, openAir = false, suspended = false
+  let openAir = position ? outsideMusic(position) : true
+  let entered = false, muted = false, suspended = false
   let schedule: PlaybackSchedule | undefined, offset = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let request: AbortController | undefined
@@ -284,13 +285,13 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     }
 
     function unmute() {
-      if (!active() || !ready || !player || muted || waitForInput) return
+      if (!entered || !active() || !ready || !player || muted) return
       player.unMute()
       player.setVolume(100)
     }
 
     function sync(retry?: 'sound' | 'resume') {
-      if (suspended || unavailable) return
+      if (suspended || unavailable || (!entered && !active())) return
       const scheduled = scheduledTrack()
       if (!ready || !player) {
         if (scheduled && !loading) load()
@@ -373,7 +374,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
               const frame = target.getIframe()
               frame.style.width = frame.style.height = '100%'
               frame.tabIndex = -1
-              frame.title = 'Party video wall'
+              frame.title = 'hallucinate video wall'
               frame.allow = 'autoplay; encrypted-media; picture-in-picture'
               silence()
               sync()
@@ -454,15 +455,8 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     }
 
     function playOnInput(event: Event) {
-      if (!waitForInput && (!blocked || inputRetry || nativePlay)) return
+      if (!entered || !blocked || inputRetry || nativePlay) return
       if (!active() || !event.isTrusted || muted || event.composedPath().includes(button)) return
-      // Both embeds warm up muted. Use the profile gesture directly if playback
-      // is ready, or let the playing event enable sound after a slower load.
-      if (waitForInput) {
-        waitForInput = false
-        if (playing) unmute()
-      }
-      if (!blocked || inputRetry || nativePlay) return
       sync('sound')
       text()
     }
@@ -513,11 +507,15 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       },
       warm: () => sync(),
       playOnInput,
+      enter() {
+        if (playing) unmute()
+        else if (blocked) sync('resume')
+        text()
+      },
       resume() {
         sync('resume')
         text()
       },
-      text,
       toggleMusic,
       update() {
         const prompt = blocked && inputRetry && !!loaded && loaded !== failed
@@ -567,7 +565,8 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
   }
 
   const club = createStage(false), yard = createStage(true)
-  let current = club
+  let current = openAir ? yard : club
+  const warmOtherStage = () => (current === club ? yard : club).warm()
   // Route the gesture only to the active player. Safari needs touchend.
   const playOnInput = (event: Event) => current.playOnInput(event)
   window.addEventListener('touchend', playOnInput, { capture: true, signal: lifetime })
@@ -598,14 +597,15 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
         yard.pause()
       } else {
         current.resume()
-        if (current === club) yard.warm()
-        else club.warm()
+        warmOtherStage()
       }
     },
-    mountControls(panel: HTMLElement) {
+    enter(panel: HTMLElement) {
+      entered = true
       button.onclick = () => current.toggleMusic()
       panel.append(button)
-      current.text()
+      current.enter()
+      warmOtherStage()
     },
     update(position: Vec3) {
       const outdoor = outsideMusic(position)

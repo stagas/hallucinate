@@ -1,5 +1,5 @@
 [Unit]
-Description=Party multiplayer server
+Description=hallucinate multiplayer server
 After=network.target
 
 [Service]

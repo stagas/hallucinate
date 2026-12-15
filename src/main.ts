@@ -1,15 +1,14 @@
 import { setupPassHud } from './render-passes.ts'
-import { createPlayer, partyDancers, spawnZ } from './actors.ts'
+import { createPlayer, partyDancers, spawnOnRock } from './actors.ts'
 import { createAdmin } from './admin.ts'
 import { createAvatarDesigner } from './avatar-designer.ts'
 import { createClubVideo, outsideMusic } from './berghain-video.ts'
 import { doorX, hall } from './berghain.ts'
 import { boundsInFrustum } from './camera-matrix.ts'
-import { characterSoleHeight } from './character-data.ts'
 import { readAvatarSettings, resolvePlayerStyle, saveAvatarSettings } from './character-style.ts'
 import { createChatBubbles, nicknameColor } from './chat-bubbles.ts'
 import { chatHistoryMax, type ChatMessage, normalizeChatText, normalizeNickname } from './chat-protocol.ts'
-import { isEmojiOnly } from './chat-reactions.ts'
+import { breakdanceEmoji, messageEmojis, reactionEmojis, waveEmoji } from './chat-reactions.ts'
 import { createControls } from './controls.ts'
 import { staffForBars, updateStaff } from './crowd-motion.ts'
 import { danceCount } from './dance-assets.ts'
@@ -19,7 +18,7 @@ import { connect } from './multiplayer.ts'
 import { openAirScreen, stageLocal } from './open-air.ts'
 import { chooseProfile } from './profile-setup.ts'
 import { profileAvatarKey } from './profile-storage.ts'
-import { adaptiveEconomy, renderRatio, saveEconomy } from './render-quality.ts'
+import { adaptiveEconomy, reduceFlashing, renderRatio, saveEconomy } from './render-quality.ts'
 import { createRenderer } from './render.ts'
 import { restorePosition, trackPosition } from './saved-position.ts'
 import { indoors, screen } from './venue.ts'
@@ -53,9 +52,8 @@ export async function start() {
   })
   canvas.addEventListener('webglcontextrestored', () => location.reload())
   const firstVisit = !localStorage.getItem(profileAvatarKey)
-  // Listen for gestures before showing the form. Returning players wait until
-  // their saved location is known so the wrong stage never starts playing.
-  const setupVideo = firstVisit ? createClubVideo(canvas, signal, true) : undefined
+  // Warm the outdoor set silently while new players create their avatar.
+  const setupVideo = firstVisit ? createClubVideo(canvas, signal) : undefined
   const [profile, renderer] = await Promise.all([
     firstVisit ? chooseProfile(signal) : undefined,
     createRenderer(canvas, signal)
@@ -68,6 +66,19 @@ export async function start() {
   const settings = element<HTMLDialogElement>('settings')
   const adminDialog = element<HTMLDialogElement>('admin')
   const pause = element<HTMLDialogElement>('pause')
+  const night = element<HTMLButtonElement>('night')
+  function setNight(enabled: boolean) {
+    renderer.setNight(enabled)
+    night.setAttribute('aria-pressed', String(enabled))
+    night.title = enabled ? 'Switch to dusk' : 'Switch to night'
+  }
+  setNight(localStorage.getItem('party-night') === 'true')
+  night.onclick = event => {
+    const enabled = night.getAttribute('aria-pressed') !== 'true'
+    setNight(enabled)
+    localStorage.setItem('party-night', String(enabled))
+    if (event.detail) canvas.focus({ preventScroll: true })
+  }
   const reduced = element<HTMLInputElement>('reduced')
   const fps = element('fps'), counter = element<HTMLInputElement>('counter')
   const fpsLabel = fps.appendChild(document.createTextNode(''))
@@ -82,12 +93,11 @@ export async function start() {
   const saved = readAvatarSettings()
   const seed = Math.floor(Math.random() * 9000) + 1000
   let nickname = profile?.nickname || localStorage.getItem('party-name') || 'Dancer ' + seed
-  const player = createPlayer(profile?.style ?? saved.style, [0, characterSoleHeight, spawnZ], seed)
+  const player = createPlayer(profile?.style ?? saved.style, [0, 0, 0], seed)
   const restored = restorePosition(player)
-  const video = setupVideo ?? createClubVideo(canvas, signal)
+  if (!restored) spawnOnRock(player)
+  const video = setupVideo ?? createClubVideo(canvas, signal, player.position)
   signal.addEventListener('abort', () => video.close())
-  video.mountControls(element('audio'))
-  video.update(player.position)
   signal.addEventListener('abort', () => overlay.close())
 
   let dance = saved.danceIndex, lastDance = dance || 1
@@ -121,7 +131,7 @@ export async function start() {
   })
   signal.addEventListener('abort', () => designer.close())
 
-  // Keep the first outfit local until the player chooses Enter Party.
+  // Keep the first outfit local until the player enters the club.
   if (profile) {
     designer.open(true)
     loading.hidden = true
@@ -201,6 +211,7 @@ export async function start() {
     const opening = panel.hidden
     panel.hidden = false
     chatToggle.hidden = true
+    reactions.hidden = !named
     join.hidden = named
     log.hidden = send.hidden = !named
     if (chatRoot.inert) {
@@ -257,8 +268,8 @@ export async function start() {
     leave: bubbles.remove,
     message(chat, history) {
       const scroll = history || log.scrollTop + log.clientHeight + 20 >= log.scrollHeight || chat.id === network.self
-      const emoji = isEmojiOnly(chat.text)
-      if (emoji && lastEmoji?.id === chat.id && lastEmoji.nickname === chat.nickname && log.lastElementChild) {
+      const emojis = messageEmojis(chat.text)
+      if (emojis && lastEmoji?.id === chat.id && lastEmoji.nickname === chat.nickname && log.lastElementChild) {
         log.lastElementChild.append(' ' + chat.text)
       } else {
         const line = document.createElement('li'), name = document.createElement('b')
@@ -267,7 +278,7 @@ export async function start() {
         line.append(name, '  ' + chat.text)
         log.append(line)
       }
-      lastEmoji = emoji ? chat : undefined
+      lastEmoji = emojis ? chat : undefined
       // Each message has its own text node after the name, even in a shared row.
       if (++messageCount > chatHistoryMax) {
         const first = log.firstElementChild!
@@ -277,7 +288,7 @@ export async function start() {
       }
       if (scroll) log.scrollTop = log.scrollHeight
       if (!history) {
-        bubbles.show(chat)
+        bubbles.show(chat, emojis)
         if (unread && (panel.hidden || chatRoot.inert) && chat.id !== network.self) unread.hidden = false
       }
     }
@@ -298,6 +309,29 @@ export async function start() {
       message.reportValidity()
     }
     message.focus()
+  }
+  const reactions = element('chat-reactions')
+  for (const emoji of reactionEmojis) {
+    const button = document.createElement('button')
+    button.textContent = emoji
+    button.setAttribute('aria-label', emoji === breakdanceEmoji ? 'Breakdance' : emoji === waveEmoji ? 'Wave' : 'Send ' + emoji)
+    button.onmousedown = event => event.preventDefault()
+    if (emoji === waveEmoji) {
+      button.onpointerdown = event => {
+        if (event.button !== 0 || !event.isPrimary) return
+        event.preventDefault()
+        button.setPointerCapture(event.pointerId)
+        controls.wave(true)
+      }
+      button.onpointerup = button.onpointercancel = button.onlostpointercapture = () => controls.releaseWave()
+      button.oncontextmenu = event => event.preventDefault()
+    }
+    button.onclick = event => {
+      if (emoji === breakdanceEmoji) controls.breakdance()
+      if (emoji === waveEmoji && !event.detail) controls.wave()
+      network.chat(emoji, 'reaction')
+    }
+    reactions.append(button)
   }
   message.oninput = () => message.setCustomValidity('')
   const danceButton = element('dance')
@@ -324,10 +358,12 @@ export async function start() {
     {
       ...network,
       muted: video.muted,
-      chat(text) {
-        if (named) return network.chat(text)
-        showChat(true)
-        return false
+      chat(drink) {
+        if (!named) {
+          showChat(true)
+          return false
+        }
+        return network.chat(drink, 'drink')
       }
     },
     element('player-controls'),
@@ -340,8 +376,7 @@ export async function start() {
   const updatePrompt = createInteractionPrompt(element<HTMLButtonElement>('prompt'), controls.interact)
   const savePosition = trackPosition(player, signal, controls.readView)
   renderer.portrait(portrait, player)
-  const savedMotion = localStorage.getItem('party-reduced')
-  reduced.checked = savedMotion === null ? matchMedia('(prefers-reduced-motion: reduce)').matches : savedMotion === 'true'
+  reduced.checked = reduceFlashing()
   reduced.onchange = () => localStorage.setItem('party-reduced', String(reduced.checked))
   const togglePassHud = setupPassHud(canvas, fps, counter)
   element('help').onclick = () => {
@@ -403,7 +438,7 @@ export async function start() {
       admin.show(outsideMusic(player.position))
       return
     }
-    if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
+    if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement)) {
       event.preventDefault()
       showChat(true)
     }
@@ -451,7 +486,7 @@ export async function start() {
     resizeCanvas(ratio)
     staffTime += dt
     updateStaff(staff, staffTime)
-    const action = controls.update(dt, dance)
+    const action = controls.update(dt, dance, stamp * .001)
     savePosition(stamp)
     updatePrompt(action, controls.mobile.visible)
     network.update(stamp, dt)
@@ -515,6 +550,7 @@ export async function start() {
   frame(performance.now())
   loading.hidden = true
   hud.hidden = false
+  video.enter(element('audio'))
   canvas.focus()
   document.addEventListener('visibilitychange', () => {
     sampled = frames = 0

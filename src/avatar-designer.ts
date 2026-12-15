@@ -984,7 +984,7 @@ export function createAvatarDesigner(
   function open(setup = false) {
     if (dialog.open) return
     firstVisit = setup
-    close.lastChild!.textContent = setup ? 'Enter Party' : 'Done'
+    close.lastChild!.textContent = setup ? 'Enter hallucinate' : 'Done'
     if (!setup && options.scene && !reducedMotion.matches) {
       sceneCover?.remove()
       const cover = document.createElement('canvas')

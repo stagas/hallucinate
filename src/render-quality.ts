@@ -1,5 +1,10 @@
 const key = 'party-adaptive-economy'
 
+export function reduceFlashing() {
+  const saved = localStorage.getItem('party-reduced')
+  return saved === null ? matchMedia('(prefers-reduced-motion: reduce)').matches : saved === 'true'
+}
+
 export function adaptiveEconomy() {
   return !new URLSearchParams(location.search).has('native') && localStorage.getItem(key) !== 'false'
 }

@@ -10,7 +10,6 @@ import {
   characterHeadSideJoint,
   characterScale,
   characterSoleHeight,
-  characterWaveSeconds,
   picnicHipHeight,
   picnicSeatLift,
   picnicTorsoPitch,
@@ -57,7 +56,7 @@ import {
   sockStyles,
   swimwearFor
 } from './character-style.ts'
-import { danceCount, danceFps } from './dance-assets.ts'
+import { breakdanceClip, danceCount, danceFps, gestureDuration, waveClip, waveClipTime } from './dance-assets.ts'
 import { createDancerBatch, createDancerClip, cullDancers, type DancerBatch } from './dancer-batch.ts'
 import { beachWidth, shoreDistance, wadingDepth } from './island.ts'
 import { add, cross, dot, lengthSq, lerpVec3, mix, normalize, scale, setVec3, smoothstep, subtract } from './math.ts'
@@ -80,7 +79,7 @@ export type CharacterInput = {
   seed?: number
   jumpPositionIncludesLift?: boolean
   animationTime?: Player['animationTime']
-  waveStartedAt?: number
+  gesture?: Player['gesture']
   jetpackFlight?: Player['jetpackFlight']
   travelJetpack?: boolean
   input?: Vec3
@@ -161,6 +160,7 @@ const headTopIndex = jointIndex('mixamorig:HeadTop_End')
 const headIndex = jointIndex('mixamorig:Head')
 const headSideIndex = jointIndex(characterHeadSideJoint)
 const arms = ['Left', 'Right'].map(side => ['Arm', 'ForeArm', 'Hand'].map(joint => jointIndex(`mixamorig:${side}${joint}`)))
+const waveJoints = [...arms.flat(), neckIndex, headIndex, headTopIndex, headSideIndex]
 const characterPartPlans = characterParts.map(part => {
   const sideIndex = part.from.startsWith('mixamorig:Left') ? 0 : 1
   const side = sideIndex === 0 ? 1 : -1
@@ -326,7 +326,7 @@ function addRenderedCharacter(
   const swimming = player.mode === 'swimStand' || player.mode === 'swimMove'
   const stroller = style.age.stroller && !swimming && !travelJetpack
   const seatPose = player.seatPose
-  const dance = characterDance(player, options)
+  const dance = player.gesture || characterDance(player, options)
   const sleeping = seatPose === 'sleeping' && !!options.rig.seatedClips
   const armBasis = (sleeping || dance && !handsFixed) ? danceArmBasis : undefined
   const heading = player.turn
@@ -346,17 +346,6 @@ function addRenderedCharacter(
   }
   if (flight !== 'ground' && (travelJetpack || player.mode !== 'jump' && player.input && lengthSq(player.input) > 0)) {
     setJetpackLegPose(pose, turn)
-  }
-  if (player.waveStartedAt !== undefined) {
-    const elapsed = options.time - player.waveStartedAt
-    const weight = Math.max(0, Math.min(1, elapsed * 5, (characterWaveSeconds - elapsed) * 5))
-    if (weight > 0) {
-      const [arm, forearm, hand] = arms[0]
-      const [x, y, z] = pose[arm]
-      const sweep = 0.30 + Math.sin(elapsed * 15) * 0.13
-      lerpVec3(pose[forearm], [x + cos * 0.25 + sin * 0.09, y + 0.08, z - sin * 0.25 + cos * 0.09], weight)
-      lerpVec3(pose[hand], [x + cos * sweep + sin * 0.10, y + 0.33, z - sin * sweep + cos * 0.10], weight)
-    }
   }
   if (washTime !== undefined && !handsFixed) {
     // Lift before reaching over the rim, then retract before lowering the arms.
@@ -2022,6 +2011,7 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
   const transitions = new WeakMap<CharacterInput, PoseTransition>()
   const bases = new WeakMap<CharacterInput, SampledPose>()
   const points: Vec3[] = []
+  const gesturePose: Vec3[] = []
   const light = (color: Vec3) => color
 
   return (
@@ -2088,6 +2078,26 @@ export function createPartyDraw(rig: CharacterRig, hairStyles: HairMesh[], dance
         actor = { ...actor, ...swimwearFor(actor.style) }
       }
       const pose = renderPose(rig, time, actor, base, undefined, points, 0, transition, dance, atStage(actor) ? stageTime : songTime)
+      const gesture = actor.gesture
+      const clip = gesture && dances[gesture.kind === 'wave' ? waveClip : breakdanceClip]
+      if (gesture && clip) {
+        // Blend over the running song or idle pose so the return stays on beat.
+        const elapsed = Math.max(0, time - gesture.startedAt)
+        const waving = gesture.kind === 'wave'
+        const weight = smoothstep(0, waving ? .2 : .5, Math.min(elapsed, gestureDuration(gesture) - elapsed))
+        sampleDancePose(clip, waving ? waveClipTime(elapsed, gesture.releaseAfter) : elapsed, gesturePose)
+        placeCharacterPose(gesturePose, actor.position, actor.turn, 1, gesturePose)
+        if (waving) {
+          // Club anchors the arms and head to the current upper spine so the legs keep moving.
+          const anchor = pose[spine2Index], source = gesturePose[spine2Index]
+          for (const i of waveJoints) {
+            for (let axis = 0; axis < 3; axis++) gesturePose[i][axis] += anchor[axis] - source[axis]
+            lerpVec3(pose[i], gesturePose[i], weight)
+          }
+        } else {
+          for (let i = 0; i < pose.length; i++) lerpVec3(pose[i], gesturePose[i], weight)
+        }
+      }
       if (local && studio) standForFitting(pose, actor.position, actor.turn)
       const model = transition?.seatFrom ? { ...actor, position: transition.position, turn: transition.turn } : actor
       addRenderedCharacter(batch.vertices, batch.boxes, batch.hair, model, options, pose, local, spray)

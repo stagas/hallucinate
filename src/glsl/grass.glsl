@@ -1,3 +1,4 @@
+#include "atmosphere.glsl"
 uniform highp sampler2D meadow;
 uniform highp sampler2D yardLight;
 uniform float windTime;
@@ -17,6 +18,6 @@ vec2 grassWind(vec2 p) {
 
 vec3 grassColor(vec3 light, vec2 growth, float gust) {
   vec2 tone = growth - .5;
-  return light * (1. + .46*tone.x + .39*tone.y + .43*gust)
-       + vec3(.052,.026,-.036) * tone.y;
+  return skylight(light * (1. + .46*tone.x + .39*tone.y + .43*gust)
+       + vec3(.052,.026,-.036) * tone.y);
 }

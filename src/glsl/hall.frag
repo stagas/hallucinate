@@ -27,7 +27,10 @@ void main() {
   if (kind == 5) {
     vec2 cell = vec2(mod(tint.z,6.),floor(tint.z/6.));
     vec2 uv = .5 + (tint.xy - p.xy) / menuSize;
-    pixel = texture(menu,(cell + uv)/vec2(6.,4.));
+    vec4 icon = texture(menu,(cell + uv)/vec2(6.,4.));
+    if (icon.a < .375) discard;
+    // Let the red strip catch the base of each drink.
+    pixel = vec4(mix(icon.rgb, clubRed, .23 * smoothstep(.70, .94, uv.y)), 1.);
     return;
   }
   if (kind == 2) {
@@ -35,7 +38,7 @@ void main() {
     // scene depth for avatars, smoke and lights in front of it.
     if (playing) { pixel = vec4(0.); return; }
     vec2 uv = vec2(p.x / (screen.x * 2.) + .5, (screen.z - p.y) / (screen.z - screen.y));
-    pixel = partyMarquee(uv, (uv - .5) * vec2(1.778, 1.), uv);
+    pixel = marquee(uv, 16. / 9., steady ? 0. : time);
     return;
   }
   float faced = .42 + .36 * abs(n.y) + .29 * abs(n.x);

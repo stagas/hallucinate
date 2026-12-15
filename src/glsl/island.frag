@@ -8,7 +8,6 @@ uniform float beachWidth;
 uniform int wakeCount;
 uniform vec4 wakes[3]; // centre XZ, contact radius and strength
 uniform vec3 swimmer; // XZ and strength
-uniform vec3 moonDirection;
 uniform vec3 sunDirection;
 #include "./grass.glsl"
 #include "./sea-horizon.glsl"
@@ -35,6 +34,7 @@ vec3 coast(vec2 p, vec3 ray, float dist, vec2 dx, vec2 dy) {
     float beds = sin(offshore*11. + dune.g*7. + grain.g*2.) * (1.-smoothstep(8.,30.,dist));
     float tone = .80 + .24*dune.r + .11*grain.g + .22*(grain.r-.44) + .032*beds;
     sand = mix(vec3(.74,.58,.48), vec3(.55,.45,.50), dune.b) * tone;
+    if (night) sand *= vec3(.33,.41,.69);
     float grass = 1.-smoothstep(-2.2,1.3, offshore+beachWidth + (dune.r-.5)*3. + (grain.g-.5)*1.6);
     if (grass > 0.) sand = mix(sand, lawn(p,dx,dy), grass);
     float wet = smoothstep(-3.,-.5,offshore + .85*dune.g + .3*grain.g);
@@ -78,13 +78,21 @@ vec3 coast(vec2 p, vec3 ray, float dist, vec2 dx, vec2 dy) {
   float low = 1.-smoothstep(.0,.68, max(0.,bounce.y));
   float dusk = max(0.,dot(bounce,sunDirection));
   vec3 sky = mix(vec3(.105,.16,.34),vec3(.46,.43,.60),low);
-  sky += vec3(.55,.19,.085) * dusk*dusk * low;
+  if (night) {
+    water *= vec3(.38,.47,.65);
+    sky = mix(vec3(.015,.021,.078), nightHaze(bounce), low);
+  } else sky += vec3(.55,.19,.085) * dusk*dusk * low;
   float fresnel = 1.-smoothstep(.0,.82, max(0.,-dot(ray,normal)));
   water = mix(water,sky,.12+.59*fresnel);
   float moon = max(0.,dot(bounce,moonDirection));
   water += vec3(.83,.88,1.) * (pow(moon,160.)*.38 + pow(moon,1600.)*.83);
-  water += vec3(1.,.51,.35)*pow(dusk,90.)*smoothstep(.08,.50,glint);
-  water += vec3(.25,.55,.63)*smoothstep(.39,.66,glint);
+  if (night) {
+    // At grazing angles ripple crests carry moonlight all the way to the horizon.
+    float across = dot(bounce.xz, vec2(moonDirection.z,-moonDirection.x));
+    float glitter = smoothstep(.08,.52,glint + .18 * capillary.y);
+    water += vec3(.47,.67,1.) * glitter * smoothstep(.83,.96,moon) / (1. + 320. * across * across);
+  } else water += vec3(1.,.51,.35)*pow(dusk,90.)*smoothstep(.08,.50,glint);
+  water += skylight(vec3(.25,.55,.63))*smoothstep(.39,.66,glint);
   water += vec3(.29,.55,.65)*smoothstep(.76,.97,ripple + capillary.x*.44);
   water += vec3(.052,.105,.13)*(crest*.34 + capillary.y);
 
@@ -94,7 +102,7 @@ vec3 coast(vec2 p, vec3 ray, float dist, vec2 dx, vec2 dy) {
     float foam = (1.-smoothstep(.0,1.65,wave)) * smoothstep(-.12,.28,glint+.14);
     float breaker = sin(4.7*wave + t*2.7 + a.y*2.);
     foam += smoothstep(.73,1.,breaker)*smoothstep(.04,.44,glint)*(1.-smoothstep(1.,5.,wave));
-    water = mix(water,vec3(.84,.95,1.), clamp(edge + foam*.85,0.,1.));
+    water = mix(water,skylight(vec3(.84,.95,1.)), clamp(edge + foam*.85,0.,1.));
     water = mix(sand,water,smoothstep(-.12,.035,wave));
   }
   return mix(water,seaHorizon(ray),smoothstep(90.,490.,dist));

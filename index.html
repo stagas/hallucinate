@@ -4,21 +4,36 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#000000">
-  <link rel="icon" href="/party.svg">
-  <title>Party</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/pill-32.png">
+  <link rel="apple-touch-icon" href="/icons/pill-192.png">
+  <link rel="preload" href="/icons/pill-512.png" as="image">
+  <title>hallucinate</title>
   <script type="module" src="/src/boot.ts"></script>
 </head>
 <body>
   <main id="venue">
-    <canvas id="scene" tabindex="0" aria-label="Party dance floor"></canvas>
+    <canvas id="scene" tabindex="0" aria-label="hallucinate dance floor"></canvas>
     <div id="overlay"></div>
   </main>
   <div id="hud" hidden>
     <header>
-      <div class="brand"><img src="/party.svg" alt="">PARTY</div>
+      <a id="support" href="https://buymeacoffee.com/stagas" target="_blank" rel="noopener noreferrer">
+        <img src="/icons/pill-192.png" alt="Buy me a coffee" draggable="false">
+      </a>
       <div class="location"><span id="online">Connecting…</span></div>
       <output id="fps" hidden></output>
       <div id="audio"></div>
+      <button class="tool" id="night" type="button" aria-label="Night mode" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g class="moon">
+            <path d="M20.5 14.2A9 9 0 0 1 9.8 3.5a9 9 0 1 0 10.7 10.7Z"/>
+            <path fill="currentColor" stroke-width=".8" d="M17 2.4 18 5l2.6 1L18 7l-1 2.6L16 7l-2.6-1L16 5Z"/>
+          </g>
+          <g class="dusk">
+            <path d="M6.5 15a5.5 5.5 0 0 1 11 0M2 15h20M5 19h14M12 3v2.5m-8 1.4 1.8 1.8M20 6.9l-1.8 1.8"/>
+          </g>
+        </svg>
+      </button>
       <button class="tool" id="fullscreen" title="Full screen" aria-label="Full screen">
         <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
       </button>
@@ -60,7 +75,7 @@
       <section id="chat" class="surface" aria-label="Global chat">
         <div id="chat-window" hidden>
           <div class="chat-header">
-            Chat
+            <div id="chat-reactions" role="group" aria-label="Send a reaction"></div>
             <button id="close-chat" aria-label="Close chat">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
             </button>
@@ -146,6 +161,6 @@
     <label>Render passes · F2 <input type="checkbox" id="show-passes"></label>
     <footer>Music by <a href="https://hoer.live/" target="_blank" rel="noopener">HÖR Berlin</a> via YouTube</footer>
   </dialog>
-  <div id="loading" role="status" aria-label="Joining Party"><canvas aria-hidden="true"></canvas></div>
+  <div id="loading" role="status" aria-label="Joining hallucinate"><canvas aria-hidden="true"></canvas></div>
 </body>
 </html>

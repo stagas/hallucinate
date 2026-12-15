@@ -7,7 +7,7 @@ import { spawnZ } from '../src/actors.ts'
 import { streetLooks } from '../src/character-style.ts'
 import { C_NICKNAME, encodeClientChat } from '../src/chat-protocol.ts'
 import { stagePoint, stageYaw } from '../src/open-air.ts'
-import { angleToProtocol, encodeClientMotion, protocolVersion, sceneToProtocol } from '../src/protocol.ts'
+import { angleToProtocol, decodeGesture, encodeClientMotion, gesturePacket, protocolVersion, sceneToProtocol } from '../src/protocol.ts'
 import { crowdPacket } from '../src/world-sync.ts'
 
 const openAir = process.env.STAGE === 'open-air'
@@ -48,6 +48,7 @@ try {
     args: ['--enable-gpu', '--use-angle=gl', '--ignore-gpu-blocklist', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding']
   })
   const errors = []
+  const gestures = []
   async function enter(mobile) {
     const page = await browser.newPage({
       viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 768 },
@@ -61,15 +62,16 @@ try {
       errors.push(error.message)
     })
     if (!process.env.LIVE_MUSIC) await page.route('https://www.youtube.com/**', route => route.abort())
-    if (openAir) {
-      const [x, , z] = stagePoint(0, 0, 30)
-      await page.addInitScript(position => {
-        localStorage.setItem('party-position', sessionStorage.getItem('bench-spawn') ?? JSON.stringify(position))
-      }, { x, z, turn: stageYaw - Math.PI })
-    }
+    const [x, , z] = openAir ? stagePoint(0, 0, 30) : [0, 0, spawnZ]
+    await page.addInitScript(position => {
+      localStorage.setItem('party-position', sessionStorage.getItem('bench-spawn') ?? JSON.stringify(position))
+    }, { x, z, turn: openAir ? stageYaw - Math.PI : Math.PI })
     let joined = false
     page.on('websocket', socket => {
       if (socket.url().includes('/ws?')) joined = true
+      if (mobile) socket.on('framereceived', ({ payload }) => {
+        if (payload[0] === gesturePacket) gestures.push(decodeGesture(new DataView(payload.buffer, payload.byteOffset, payload.byteLength), 3))
+      })
     })
     await page.goto(url + (mobile ? '?fps' : '?fps&native'), { waitUntil: 'domcontentloaded' })
     const setup = page.locator('#profile-setup')
@@ -91,7 +93,7 @@ try {
     assert.equal(joined, false)
     if (process.env.SHOTS) await studio.evaluate(dialog => Promise.all(dialog.getAnimations({ subtree: true }).map(animation => animation.finished)))
     await snapshot(page, mobile ? 'design-phone' : 'design')
-    await press(studio.getByRole('button', { name: 'Enter Party' }))
+    await press(studio.getByRole('button', { name: 'Enter hallucinate' }))
     await page.waitForSelector('#hud:visible')
     const profile = await page.evaluate(() => JSON.parse(localStorage.getItem('party-avatar')))
     assert.equal(profile.skinColorIndex, 3)
@@ -138,6 +140,12 @@ try {
   await desktop.keyboard.press('Escape')
   await admin.waitFor({ state: 'hidden' })
   await phone.locator('#mobile-joystick').waitFor()
+  const night = phone.getByRole('button', { name: 'Night mode' })
+  assert.equal(await night.getAttribute('aria-pressed'), 'false')
+  await night.tap()
+  assert.equal(await night.getAttribute('title'), 'Switch to dusk')
+  assert.equal(await phone.evaluate(() => localStorage.getItem('party-night')), 'true')
+  assert.equal(await desktop.getByLabel('Night mode').getAttribute('aria-pressed'), 'false')
   await phone.locator('#help').tap()
   const economy = phone.getByLabel('Adaptive Economy')
   assert.ok(await economy.isChecked())
@@ -200,9 +208,13 @@ try {
     await sender.locator('#message').press('Enter')
     await receiver.locator('#messages li').last().filter({ hasText: text }).waitFor()
   }
-  await sendChat(desktop, phone, '❤️')
+  await desktop.locator('#message').fill('draft')
+  await desktop.getByRole('button', { name: 'Send ❤️' }).click()
+  await phone.locator('#messages li').last().filter({ hasText: '❤️' }).waitFor()
+  assert.equal(await desktop.locator('#message').inputValue(), 'draft')
   await sendChat(desktop, phone, '👍🏽🪩')
-  await sendChat(phone, desktop, '🔥')
+  await phone.getByRole('button', { name: 'Send 🔥' }).tap()
+  await desktop.locator('#messages li').last().filter({ hasText: '🔥' }).waitFor()
   await sendChat(desktop, phone, '🥳')
   await sendChat(desktop, phone, 'hello 👋')
   await sendChat(desktop, phone, '🎵')
@@ -211,6 +223,38 @@ try {
     assert.equal(rows.length, 8)
     assert.deepEqual(rows.slice(3).map(row => row.split('  ')[1]), ['❤️ 👍🏽🪩', '🔥', '🥳', 'hello 👋', '🎵'])
   }
+  await desktop.getByRole('button', { name: 'Breakdance' }).waitFor()
+  assert.equal(gestures.length, 0)
+  await desktop.locator('#message').fill('keep this draft')
+  await desktop.getByRole('button', { name: 'Wave', exact: true }).click()
+  await phone.locator('#messages li').last().filter({ hasText: '🎵 🙌' }).waitFor()
+  assert.equal(await desktop.locator('#message').inputValue(), 'keep this draft')
+  assert.deepEqual(gestures.map(g => g.kind), ['wave', 'wave'])
+  assert.equal(gestures[0].startedAt, gestures[1].startedAt)
+  assert.equal(gestures[0].releaseAfter, Infinity)
+  assert.ok(Number.isFinite(gestures[1].releaseAfter))
+  const burst = ['❤️', '🤩', '🔥', '🥳', '🤸', '🙌', '❤️', '🤩', '🔥', '🥳', '🤸', '🙌']
+  let reconnected = false
+  desktop.on('websocket', socket => {
+    if (socket.url().includes('/ws?')) reconnected = true
+  })
+  const immediate = await desktop.locator('#chat-reactions').evaluate((bar, emojis) => {
+    const row = document.querySelector('#messages li:last-child')
+    const buttons = [...bar.children]
+    return emojis.map(emoji => {
+      const before = row.textContent
+      buttons.find(button => button.textContent === emoji).click()
+      return row.textContent === before + ' ' + emoji
+    })
+  }, burst)
+  assert.ok(immediate.every(Boolean))
+  for (const page of [phone, desktop]) {
+    const row = page.locator('#messages li').last()
+    await row.filter({ hasText: '🎵 🙌 ' + burst.join(' ') }).waitFor()
+    assert.equal((await row.textContent()).split('  ')[1], '🎵 🙌 ' + burst.join(' '))
+  }
+  assert.equal(reconnected, false)
+  assert.deepEqual(gestures.map(g => g.kind), ['wave', 'wave', 'breakdance'])
   await phone.locator('#close-chat').tap()
   await phone.locator('#chat-toggle').waitFor()
   assert.deepEqual(await phone.locator('#portrait').boundingBox(), phonePortrait)
@@ -221,6 +265,9 @@ try {
   await snapshot(phone, 'landscape')
   await phone.reload({ waitUntil: 'domcontentloaded' })
   await phone.waitForSelector('#hud:visible')
+  assert.equal(await night.getAttribute('aria-pressed'), 'true')
+  await night.tap()
+  assert.equal(await night.getAttribute('title'), 'Switch to night')
   assert.equal(await phone.locator('#profile-setup').count(), 0)
   assert.equal(await phone.evaluate(() => localStorage.getItem('party-confirmed-name')), 'Kira')
   await phone.close()

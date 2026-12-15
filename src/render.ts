@@ -1,7 +1,7 @@
 import { passes } from './render-passes.ts'
 import type { createAvatarDesigner } from './avatar-designer.ts'
 import { avatarBackdropFragment, avatarThumbnailScene, createAvatarStudio, fitAvatarThumbnail } from './avatar-studio.ts'
-import { drinks, menuArtwork, tileSize } from './bars.ts'
+import { drinks, menuArtwork, tileTextureSize } from './bars.ts'
 import { createBallRenderer } from './beach-ball-render.ts'
 import type { VisibleBall } from './beach-balls.ts'
 import { createBerghainDoors } from './berghain-doors.ts'
@@ -19,7 +19,7 @@ import { createHairRenderMesh, updateHairInstances } from './character-hair.ts'
 import { createCourtyard } from './courtyard-render.ts'
 import { onDeck } from './courtyard.ts'
 import { local, placed, preview, world } from './layout.ts'
-import { danceCount } from './dance-assets.ts'
+import { danceFormat } from './dance-assets.ts'
 import { createDancerBuffer, type DancerBatch } from './dancer-batch.ts'
 import { createExterior } from './exterior.ts'
 import bodyVertex from './glsl/avatar-surface.vert'
@@ -49,9 +49,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   const assets = loadCharacterAssets()
   const hair = prepareHairMeshes(['pants', 'skirt', 'modern'])
   const dances = createCharacterDances(signal)
-  // Load the crowd's full rotation alongside the scene so dancers don't
-  // all start on the same fallback clip.
-  const clips = Promise.all(Array.from({ length: danceCount }, (_, i) => dances.load(i + 1)))
+  // Preload the full rotation and both gestures before joining the room.
+  const clips = Promise.all(Array.from({ length: danceFormat.clipCount }, (_, i) => dances.load(i + 1)))
   const artwork = createCharacterArtwork(gl, signal, Promise.resolve(prepareCharacterArtwork()), hair.then(h => h.shadows))
   const tree = createTree(gl, signal)
   const statue = createBuddha(gl, signal)
@@ -84,11 +83,15 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   if (!floorShadow) throw new Error('Missing floor shadow')
   const previewPass = { program: backdrop.program, floorShadow }
   const title = marquee(gl)
-  const menu = gl.createTexture()
-  gl.bindTexture(gl.TEXTURE_2D, menu)
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, menuArtwork(drinks, 6, 4))
-  gl.generateMipmap(gl.TEXTURE_2D)
-  const courtyard = createCourtyard(gl, menu, effects.texture, signal)
+  function menuTexture(framed: boolean) {
+    const texture = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, menuArtwork(drinks, 6, 4, framed))
+    gl.generateMipmap(gl.TEXTURE_2D)
+    return texture
+  }
+  const menu = menuTexture(false)
+  const courtyard = createCourtyard(gl, menuTexture(true), effects.texture, signal)
   const fireLamp = new Float32Array(3)
   const roomArray = gl.createVertexArray()
   setupVertexArray({ gl, array: roomArray, buffer: gl.createBuffer(), data: interior, stride: 44, usage: gl.STATIC_DRAW })
@@ -140,7 +143,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   })
   gl.useProgram(room.program)
   gl.uniform1i(room.uniform('menu'), 1)
-  gl.uniform1f(room.uniform('menuSize'), tileSize)
+  gl.uniform1f(room.uniform('menuSize'), tileTextureSize)
   gl.uniform4f(room.uniform('mirror'), ...mirrorCenter, clubMirrorRadius)
   const mode = body.uniform('avatarSurfaceMode'), dancerOffset = body.uniform('dancerOffset')
   const visible: Player[] = [], activeHair: HairRenderMesh[] = []
@@ -149,6 +152,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   ])
   const hairGpu = meshes.map(mesh => createHairRenderMesh(gl, mesh))
   const gpuGarments = gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) > 0
+  const atmosphere = gl.createBuffer()
+  let night = false
   const poseSampler = body.uniform('garmentPose')
   const draw = createPartyDraw(rig, meshes, dances.clips, gpuGarments)
   const dancerBuffers = new Map<DancerBatch, ReturnType<typeof createDancerBuffer>>()
@@ -210,6 +215,12 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   return {
     meshes,
     dances,
+    setNight(enabled: boolean) {
+      night = enabled
+      // All outdoor shaders share the default uniform block binding. Change it only on a toggle.
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, atmosphere)
+      gl.bufferData(gl.UNIFORM_BUFFER, new Int32Array([Number(night), 0, 0, 0]), gl.STATIC_DRAW)
+    },
     portrait(canvas: HTMLCanvasElement, player: Player) {
       const tile = { canvas, style: player.style, field: 'portrait' as const }
       const { matrix, scene } = avatarThumbnailScene(tile, 96)
@@ -309,13 +320,13 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
         if (!enclosed) {
           if (passes.statue) drawBuddha(camera)
           if (passes.balls) drawBalls(camera, eye, balls)
-          if (passes.grass || passes.ground || passes.sky) exterior.ground(camera, eye, time, player.position, balls)
+          if (passes.grass || passes.ground || passes.sky) exterior.ground(camera, eye, time, player.position, balls, night, reduced)
         }
         // One intensity sample per frame for the hearth, furniture, bodies and hair.
         fireLamp[2] = reduced ? 1 : 1 + .064 * Math.sin(time * 5.7) + .043 * Math.sin(time * 9.3 + .8 * Math.sin(time * 3.1))
         if (passes.yard || passes.yardHalos || passes.water) drawYard(camera, eye, stageTime, reduced, fireLamp, stallDoors, water, enclosed)
       }
-      if (turns && passes.doors) doors(matrix, turns, eye, .63, !showRoom)
+      if (turns && passes.doors) doors(matrix, turns, eye, night ? 1 : .63, !showRoom)
       // Let opaque dancers occlude the more expensive mirror reflections.
       if (passes.bodies || passes.hair) {
         people(matrix, eye, player, visible, time, songTime, reduced, false, undefined, outside || throughDoor, stageTime, sprays, frustum)

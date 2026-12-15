@@ -3,8 +3,9 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "party",
+      "name": "hallucinate",
       "dependencies": {
+        "@fontsource/iansui": "^5.3.2",
         "fflate": "^0.8.2",
       },
       "devDependencies": {
@@ -22,6 +23,8 @@
   },
   "packages": {
     "@dprint/typescript": ["@dprint/typescript@0.104.2", "", {}, "sha512-ooKrXF45WvXANLV9tjPoHvSTlARz1ZVfqAbuAEcq/El1Kmq3/zvux4HIRoWFFrKzBQ78jq9zZSAOLqQm2VBUEA=="],
+
+    "@fontsource/iansui": ["@fontsource/iansui@5.3.2", "", {}, "sha512-H/XGePOnPE4Xu29xvu3WP3uca4JVNqWn1ODhzAKWI4KsR5LNpfyyJ5fAyaHyuLJX8meE2dpJ4RrxxAxvm9nUZg=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

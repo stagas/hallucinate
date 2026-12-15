@@ -1,4 +1,4 @@
-import { createPlayer, spawnZ, updateDog } from './actors.ts'
+import { createPlayer, spawnOnRock, updateDog } from './actors.ts'
 import { type AdminReply, decodePlayback, encodeAdminLogin, encodeNextVideo, S_ADMIN, S_PLAYBACK } from './admin-protocol.ts'
 import { ballPacket } from './beach-balls.ts'
 import { onBuddhaLap } from './buddha.ts'
@@ -7,6 +7,7 @@ import { resolvePlayerStyle } from './character-style.ts'
 import {
   C_CHAT,
   C_NICKNAME,
+  chatMaxLength,
   type ChatMessage,
   decodeChatMessage,
   decodeNickname,
@@ -16,6 +17,7 @@ import {
   S_NICKNAME
 } from './chat-protocol.ts'
 import type { PlaybackSchedule } from './club-playback.ts'
+import { gestureDuration } from './dance-assets.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from './door-protocol.ts'
 import { createGuestMotion, type GuestEvents } from './guest-motion.ts'
 import { decodeGuests, guestPacket } from './guest-trips.ts'
@@ -25,11 +27,14 @@ import { mix, smoothAngle } from './math.ts'
 import {
   angleToProtocol,
   createClientMotionEncoder,
+  decodeGesture,
   decodeLeave,
   decodeRoomState,
   decodeServerMotion,
   decodeSpawn,
+  encodeGesture,
   encodeHeartbeat,
+  gesturePacket,
   type MotionPacket,
   protocolToAngle,
   protocolToScene,
@@ -44,7 +49,7 @@ import {
 } from './protocol.ts'
 import { createSprays } from './sprays.ts'
 import { anchors, createTreeSwing, nearestSwing } from './tree-swing.ts'
-import type { Player, Vec3 } from './types.ts'
+import type { Gesture, Player, Vec3 } from './types.ts'
 import { fixtures, stallAt } from './washroom.ts'
 import { ballRepair, createSharedCrowd, crowdBit, crowdHash, crowdPacket, crowdSnapshot, encodeNudges, repairRequest, worldCheck } from './world-sync.ts'
 
@@ -78,11 +83,18 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
   // values here too, so both idle checks and motion sends avoid a new object.
   const packet: MotionPacket = { x: 0, y: 0, height: 0, angle: 0, moving: false, idleClipIndex: 0, jetpackFlight: 'ground' }
   let sentStyle: MotionPacket['style']
+  let joinedAt = 0, serverOffset = 0
   let lastSent = 0
   const pushes = new Map<number, number>()
 
+  function gesture(value?: Gesture) {
+    local.gesture = value
+    if (!self || socket.readyState !== WebSocket.OPEN) return
+    socket.send(encodeGesture(value && { ...value, startedAt: value.startedAt + serverOffset }))
+  }
+
   function send(stamp: number) {
-    if (stamp < next || socket.readyState !== WebSocket.OPEN) return
+    if (socket.readyState !== WebSocket.OPEN || stamp < next) return
     next = stamp + motionInterval
     if (pending.size) {
       socket.send(encodeNudges(crowd, pending))
@@ -157,6 +169,18 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
     sprays.set(peer, packet.spray ?? 0)
   }
 
+  // All chat shares six packets per two seconds. Send the first immediately
+  // and combine adjacent clicks of the same kind while the next packet waits.
+  type ChatKind = 'reaction' | 'drink' | 'text'
+  const outbox: { kind: ChatKind; text: string }[] = []
+  let chatTimer: number | undefined
+  function flushChat() {
+    chatTimer = undefined
+    if (!outbox.length || socket.readyState !== WebSocket.OPEN) return
+    socket.send(encodeClientChat(C_CHAT, outbox.shift()!.text))
+    chatTimer = window.setTimeout(flushChat, 420)
+  }
+
   function open() {
     if (signal.aborted) return
     socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws?protocol=${protocolVersion}`)
@@ -165,7 +189,8 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
       socket.send(encodeClientChat(C_NICKNAME, nickname))
       sentStyle = undefined
       next = 0
-      send(performance.now())
+      joinedAt = performance.now()
+      send(joinedAt)
     }
     socket.onmessage = event => {
       const view = new DataView(event.data)
@@ -189,6 +214,13 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
           return events.admin(view.getUint8(1) as AdminReply)
         case S_PLAYBACK:
           return events.playback(decodePlayback(view))
+        case gesturePacket: {
+          const peer = peers.get(view.getUint16(1))
+          if (!peer) return
+          peer.gesture = decodeGesture(view, 3)
+          if (peer.gesture) peer.gesture.startedAt -= serverOffset
+          return
+        }
         case waterPacket: {
           const peer = peers.get(view.getUint16(2))
           if (peer) events.useWater(fixtures[view.getUint8(1)], peer)
@@ -201,22 +233,18 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
         }
         case S_ROOM_STATE: {
           const room = decodeRoomState(view)
+          // Estimate server time halfway through the join round trip.
+          serverOffset = (room.serverTime - (joinedAt + performance.now()) / 2) * .001
           events.reset()
           pending.clear()
           self = room.selfId
+          if (local.gesture) gesture(local.gesture)
           delay = 500
           for (const other of room.players) apply(other)
           if (firstJoin && !restored && peers.size && !local.distance && !local.seated) {
-            // Pick an open spot among the other arrivals. The regular motion packet
-            // advertises the position to everyone already in the room.
-            for (let i = 0; i < 15; i++) {
-              const x = ((i % 3) - 1) * 1.65, z = spawnZ + [0, -1.65, 1.65, -3.3, 3.3][Math.floor(i / 3)]
-              if (room.players.every(p => Math.abs(protocolToScene(p.x) - x) >= 1.35 || Math.abs(protocolToScene(p.y) - z) >= 2.8)) {
-                local.position[0] = x
-                local.position[2] = z
-                break
-              }
-            }
+            spawnOnRock(local, (x, z) => room.players.every(p =>
+              Math.hypot(protocolToScene(p.x) - x, protocolToScene(p.y) - z) >= .75
+            ))
           }
           if (!firstJoin) events.rejoin()
           firstJoin = false
@@ -245,12 +273,19 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
           break
         }
         case S_CHAT:
-        case S_CHAT_HISTORY:
-          return events.message(decodeChatMessage(view), type === S_CHAT_HISTORY)
+        case S_CHAT_HISTORY: {
+          const chat = decodeChatMessage(view)
+          // Local messages already appeared on input. Always replay saved history.
+          if (type === S_CHAT && chat.id === self) return
+          return events.message(chat, type === S_CHAT_HISTORY)
+        }
       }
       events.status(peers.size + 1)
     }
     socket.onclose = () => {
+      clearTimeout(chatTimer)
+      chatTimer = undefined
+      outbox.length = 0
       if (signal.aborted) return
       pushes.clear()
       pending.clear()
@@ -274,6 +309,7 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
   }, 10000)
   signal.addEventListener('abort', () => {
     clearInterval(heartbeat)
+    clearTimeout(chatTimer)
     socket.close()
   })
   return {
@@ -282,6 +318,7 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
     swings,
     balls: beach.balls,
     sprays,
+    gesture,
     spray(code: number) {
       if (code === localSpray) return
       const toggled = (code ^ localSpray) & 3
@@ -324,9 +361,17 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
       nickname = value
       if (socket.readyState === WebSocket.OPEN) socket.send(encodeClientChat(C_NICKNAME, nickname))
     },
-    chat(text: string) {
+    chat(text: string, kind: ChatKind = 'text') {
       if (!self || socket.readyState !== WebSocket.OPEN) return false
-      socket.send(encodeClientChat(C_CHAT, text))
+      const last = outbox.at(-1)
+      if (kind !== 'text' && last?.kind === kind && last.text.length + 1 + text.length <= chatMaxLength) {
+        last.text += ' ' + text
+      } else {
+        if (outbox.length >= 6) return false
+        outbox.push({ kind, text })
+        if (chatTimer === undefined) flushChat()
+      }
+      events.message({ id: self, nickname, text }, false)
       return true
     },
     update(stamp: number, dt: number) {
@@ -340,6 +385,7 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
       if (repair && self && socket.readyState === WebSocket.OPEN) socket.send(new Uint8Array([repairRequest, repair]))
       const blend = 1 - Math.exp(-19 * dt)
       for (const actor of peers.values()) {
+        if (actor.gesture && stamp * .001 - actor.gesture.startedAt >= gestureDuration(actor.gesture)) actor.gesture = undefined
         if (actor.seatPose === 'swing') {
           actor.mode = 'stand'
           actor.motionBlend = 0

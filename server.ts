@@ -18,16 +18,19 @@ import { characterSoleHeight } from './src/character-data.ts'
 import { normalizePlayerStyle, validatePlayerStyle } from './src/character-style.ts'
 import { C_CHAT, C_NICKNAME, decodeClientChat, encodeChatMessage, encodeNickname } from './src/chat-protocol.ts'
 import { berghainPlaybackRoute } from './src/club-playback.ts'
-import { danceCount } from './src/dance-assets.ts'
+import { danceCount, gestureDuration, waveLoopStart } from './src/dance-assets.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from './src/door-protocol.ts'
 import {
   C_HEARTBEAT,
   C_MOTION,
   decodeClientMotion,
+  decodeGesture,
+  encodeGesture,
   encodeLeave,
   encodeRoomState,
   encodeServerMotion,
   encodeSpawn,
+  gesturePacket,
   protocolToScene,
   protocolVersion,
   sceneToProtocol,
@@ -35,6 +38,7 @@ import {
   waterPacket
 } from './src/protocol.ts'
 import { nearestSwing, onSwingArc } from './src/tree-swing.ts'
+import type { Gesture } from './src/types.ts'
 import { islandFloor, shoreDistance, swimLimit } from './src/island.ts'
 import { indoors } from './src/venue.ts'
 import { fixtures, type Stall, stallAt, stalls, washroom } from './src/washroom.ts'
@@ -50,6 +54,7 @@ type Session = {
   logins: number
   lastRepair?: number
   lastWater?: { index: number; until: number }
+  gesture?: Gesture
 }
 const doorPushes = new Map<number, { angle: number; stamp: number }>()
 const room = 'party'
@@ -118,7 +123,12 @@ function join(ws: ServerWebSocket<Session>, state: SpawnPacket) {
   ws.sendBinary(encodeBalls(balls))
   // Resume only after the first returning guest gets the exact saved pose.
   if (!members.size) ballTimer = setInterval(updateBalls, ballInterval)
-  for (const peer of members.values()) if (peer.name) ws.sendBinary(encodeNickname(peer.id, peer.name))
+  for (const peer of members.values()) {
+    if (peer.name) ws.sendBinary(encodeNickname(peer.id, peer.name))
+    if (peer.gesture && Date.now() * .001 - peer.gesture.startedAt < gestureDuration(peer.gesture)) {
+      ws.sendBinary(encodeGesture(peer.gesture, peer.id))
+    }
+  }
   for (const message of chatHistory(room)) ws.sendBinary(encodeChatMessage(message, true))
   for (const [index, push] of doorPushes) {
     if (Date.now() - push.stamp < 850) ws.sendBinary(encodeDoorPush(index, push.angle))
@@ -221,7 +231,7 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
       server.publish(room, packet)
       ws.sendBinary(new Uint8Array([S_ADMIN, schedule ? adminReply.advanced : adminReply.empty]))
     } catch (error) {
-      console.error('[party] Could not advance playback', error)
+      console.error('[hallucinate] Could not advance playback', error)
       ws.sendBinary(new Uint8Array([S_ADMIN, adminReply.failed]))
     }
     return
@@ -232,12 +242,32 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
     return
   }
   if (type === C_CHAT && name && state) {
-    if (++data.chats > 6) throw new Error('Chat rate limit')
+    if (++data.chats > 6) return
     const message = { id, nickname: name, text: decodeClientChat(view, type) }
     saveChatMessage(room, message)
     const packet = encodeChatMessage(message)
     ws.sendBinary(packet)
     ws.publish(room, packet)
+    return
+  }
+  if (type === gesturePacket && state) {
+    const now = Date.now() * .001
+    let gesture = decodeGesture(view)
+    if (data.gesture?.kind === 'breakdance' && now - data.gesture.startedAt < gestureDuration(data.gesture)) return
+    if (gesture) {
+      const releasing = gesture.kind === 'wave' && gesture.releaseAfter !== Infinity
+      const previous = data.gesture
+      gesture.startedAt = releasing && previous?.kind === 'wave' && previous.releaseAfter === Infinity
+        ? previous.startedAt : Math.min(now, gesture.startedAt)
+      const elapsed = now - gesture.startedAt
+      if (gesture.kind === 'wave' && gesture.releaseAfter !== Infinity) {
+        gesture.releaseAfter = Math.max(waveLoopStart, Math.min(gesture.releaseAfter, elapsed))
+      }
+      // A delayed release must still clear a held wave.
+      if (elapsed >= gestureDuration(gesture)) gesture = undefined
+    }
+    data.gesture = gesture
+    ws.publish(room, encodeGesture(gesture, id))
     return
   }
   if (type === waterPacket && state && view.byteLength === 2) {
@@ -351,7 +381,7 @@ const server = Bun.serve({
     }
     if (url.pathname === '/api/source') {
       return new Response(Bun.file(resolve(dist, 'party-source.tar.gz')), {
-        headers: { 'Content-Disposition': 'attachment; filename="party-source.tar.gz"' }
+        headers: { 'Content-Disposition': 'attachment; filename="hallucinate-source.tar.gz"' }
       })
     }
     const path = resolve(dist, url.pathname === '/' ? 'index.html' : url.pathname.slice(1))
@@ -402,4 +432,4 @@ setInterval(() => {
 setInterval(() => {
   if (members.size) server.publish(room, encodeWorldCheck(dancers, balls))
 }, checkInterval)
-console.log('Party listening on', server.url.href)
+console.log('hallucinate listening on', server.url.href)

@@ -4,11 +4,27 @@ import { bottomColors, hasWalkingDog, resolvePlayerStyle, streetLooks, topColors
 import { kiosk, kioskPoint, kioskTurn } from './courtyard.ts'
 import { danceCount } from './dance-assets.ts'
 import { seededRandom } from './math.ts'
-import { danceFan, stagePoint, stageYaw } from './open-air.ts'
+import { danceFan, openAirPlacement, stagePoint, stageYaw } from './open-air.ts'
+import { rock } from './rock.ts'
 import type { Player, PlayerStyle, Vec3 } from './types.ts'
 import { floorAt, stageFront } from './venue.ts'
 
 export const spawnZ = stageFront + 20
+
+export function spawnOnRock(player: Player, available?: (x: number, z: number) => boolean) {
+  // Try the centre first, then six spots around the crown.
+  for (let i = 0; i <= 6; i++) {
+    const radius = i === 0 ? 0 : .85
+    const x = rock.x + radius * Math.cos(i * Math.PI / 3)
+    const z = rock.z + radius * Math.sin(i * Math.PI / 3)
+    if (available && !available(x, z)) continue
+    player.position[0] = x
+    player.position[1] = floorAt(x, z, .19) + characterSoleHeight
+    player.position[2] = z
+    player.turn = Math.atan2(openAirPlacement.x - x, openAirPlacement.z - z)
+    return
+  }
+}
 
 export function createPlayer(style: PlayerStyle, position: Vec3, seed: number): Player {
   return {

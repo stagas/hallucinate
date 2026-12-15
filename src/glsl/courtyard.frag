@@ -15,6 +15,7 @@ uniform bool steady;
 uniform float time;
 uniform float elapsed;
 out vec4 pixel;
+#include "./atmosphere.glsl"
 #include "./firelight.glsl"
 
 float grainAt(vec2 q){
@@ -97,7 +98,7 @@ void main(){
   view.xz=mat2(rotation.x,rotation.y,-rotation.y,rotation.x)*view.xz;
   vec3 v=normalize(view-p);
   if(kind==26){
-    pixel=vec4(rockSurface(n),1.);
+    pixel=vec4(skylight(rockSurface(n)),1.);
     return;
   }
   if(kind>=19){
@@ -186,6 +187,7 @@ void main(){
   }
   float shade=.56+.24*abs(n.x)+.31*n.y+.09*abs(n.z);
   vec3 light=vec3(1.,.88,.89)*shade;
+  if(kind!=9) light=skylight(light);
   float ambient=.57+.43*smoothstep(0.,.39,p.y);
   if(kind==9||kind==2)ambient=1.;
   bool fireside=distance(origin.xz,fireLamp.xy)<.1;

@@ -4,6 +4,7 @@ in vec3 normal, toEye;
 in vec2 panel;
 flat in int style;
 out vec4 pixel;
+#include "./atmosphere.glsl"
 
 const vec3 pink = vec3(.98, .045, .43);
 const vec3 aqua = vec3(.025, .76, .97);
@@ -26,7 +27,7 @@ void main() {
   vec3 halfDir = normalize(view + light);
   float gloss = max(0., dot(n, halfDir));
   float rim = pow(1. - clamp(dot(n, view), 0., 1.), 3.);
-  vec3 color = vinyl * (.73 + .24 * dot(n, light) + .13 * n.y);
+  vec3 color = skylight(vinyl) * (.73 + .24 * dot(n, light) + .13 * n.y);
   color += mix(vec3(.04,.025,.065), vec3(.11,.12,.17), n.y * .5 + .5);
   color += (.12 * pow(gloss, 16.) + .65 * pow(gloss, 120.)) * (1. - .45 * seam);
   color += rim * mix(vec3(.09,.15,.21), vec3(.21,.10,.12), .5 - .5 * n.x);

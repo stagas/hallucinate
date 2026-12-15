@@ -1,4 +1,4 @@
-import { barCenters, barTiles, tileSize, tileZ } from './bars.ts'
+import { barCenters, barTiles, barWidth, tileSize, tileStep, tileZ } from './bars.ts'
 import {
   clubFirstLight,
   clubLightColumns,
@@ -37,6 +37,9 @@ function buildInterior() {
   const mesh: Vertex[] = []
   const concrete: Vec3 = [0.32, 0.30, 0.29], dark: Vec3 = [0.15, 0.14, 0.16], steel: Vec3 = [0.23, 0.22, 0.25]
   const accent: Vec3 = [1, 0.035, 0.02]
+  // CityVibe's Berghain shelves alternate across each bar, mirrored at the entrance.
+  const shelves = [[.23, 1.58], [-.26, 2.03], [.27, 2.72], [-.19, 3.20]]
+  const shelfLength = tileStep * 6 + .18
   function box(x: number, y: number, z: number, w: number, h: number, d: number, color: Vec3, glow = 0, solid = false, material = 0) {
     addBox(mesh, x, y, z, w, h, d, color, glow, material)
     if (solid) solids.push({ x, z, w: w / 2, d: d / 2, top: y + h / 2 })
@@ -46,24 +49,29 @@ function buildInterior() {
     box(door + side * 2.27, 2.38, -0.43, 0.12, 0.3, 0.11, accent, 0.65)
     // Centre each counter between the jamb and its side wall.
     const bar = (door + side * (jamb + half)) / 2
-    box(bar, 0.55, -2.47, 8.4, 1.1, 0.72, dark, 0, true)
+    box(bar, 0.55, -2.47, barWidth, 1.1, 0.72, dark, 0, true)
     box(bar, 1.13, -2.47, 8.5, 0.06, 0.8, steel)
-    box(bar, 0.97, -2.85, 8.4, 0.04, 0.04, accent, 0.85)
-    box(bar, 0.16, -1.47, 8.4, 0.32, 1.4, steel, 0, true)
-    box(bar, 1.99, -0.49, 8.4, 3.98, 0.51, dark, 0, true)
+    box(bar, 0.97, -2.85, barWidth, 0.04, 0.04, accent, 0.85)
+    box(bar, 0.16, -1.47, barWidth, 0.32, 1.4, steel, 0, true)
+    box(bar, .54, -.68, barWidth - .14, 1.08, .34, dark)
+    box(bar, 1.12, -.65, barWidth, .085, .45, steel)
+    solids.push({ x: bar, z: -.49, w: barWidth / 2, d: .255, top: 3.98 })
     barCenters.push(bar)
-    for (let row = 0; row < 2; row++) {
-      const y = 3.32 - row * .72
-      box(bar, y - .325, -.8, 7.8, .05, .36, steel, .7)
-      for (let col = 0; col < 12; col++) {
-        const x = bar + (5.5 - col) * .64, r = tileSize / 2, index = row * 12 + col
+    for (const [row, [offset, top]] of shelves.entries()) {
+      const center = bar + side * offset * barWidth
+      box(center, top - .048, -.75, shelfLength, .096, .43, [.30, .036, .064], .24)
+      box(center, top - .048, -.97, shelfLength - .10, .030, .025, [.77, .035, .095], .94)
+      for (const end of [-1, 1]) box(center + end * 1.12, top - .065, -.28, .065, .06, .56, steel)
+      const r = tileSize / 2, y = top + r
+      for (let col = 0; col < 6; col++) {
+        const x = center + (2.5 - col) * tileStep, index = row * 6 + col
         barTiles.push({ x, y, index })
         // Material 5 stores the tile center and atlas index in the paint attribute.
         addQuad(mesh, [x - r, y - r, tileZ], [x - r, y + r, tileZ], [x + r, y + r, tileZ], [x + r, y - r, tileZ], [x, y, index], 0, 5)
       }
     }
     for (let i = -2; i <= 2; i++) {
-      const x = bar + i * (8.4 / 5)
+      const x = bar + i * (barWidth / 5)
       seats.push([x, 0.62, -3.53])
       box(x, 0.29, -3.53, 0.11, 0.58, 0.11, steel)
       box(x, 0.57, -3.53, 0.48, 0.1, 0.48, dark, 0, true)

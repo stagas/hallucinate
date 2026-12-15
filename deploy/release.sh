@@ -31,7 +31,7 @@ healthy() {
 }
 activate "$release"
 if ! systemctl restart party.service || ! healthy; then
-  echo 'Party failed its health check.' >&2
+  echo 'hallucinate failed its health check.' >&2
   if [[ -n "$previous" ]]; then
     echo "Restoring $previous" >&2
     activate "$previous"
@@ -40,4 +40,4 @@ if ! systemctl restart party.service || ! healthy; then
   fi
   exit 1
 fi
-echo "Party is running from $release"
+echo "hallucinate is running from $release"

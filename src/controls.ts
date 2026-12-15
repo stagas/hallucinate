@@ -8,6 +8,7 @@ import { cameraRay, createCameraMatrix, updateCameraMatrix } from './camera-matr
 import { characterHeight, characterRunSpeed, characterSoleHeight, sitDownDuration, strollerWalkSpeed } from './character-data.ts'
 import { availableSeat, standBesideSeat } from './courtyard.ts'
 import { crowdContact } from './crowd-motion.ts'
+import { gestureDuration, waveLoopStart } from './dance-assets.ts'
 import { createEntranceCamera } from './entrance-camera.ts'
 import { bindKeyboardInput, createMovementFilter, isJumpHeld, readMoveInput } from './input.ts'
 import { prompts } from './interaction-prompt.ts'
@@ -15,13 +16,13 @@ import { inSea, limitToIsland, terrainReach, wadingDepth } from './island.ts'
 import { createLayoutEditor } from './layout-editor.ts'
 import { clamp, mix, smoothAngle, smoothstep } from './math.ts'
 import { createMobileControls } from './mobile-controls.ts'
-import { danceCenter, openAirPlacement, openAirRange, stageDistanceSq, stageLocal, stageYaw } from './open-air.ts'
+import { danceCenter, openAirPlacement, openAirRange, stageDistanceSq, stageLocal } from './open-air.ts'
 import { createPlayerMotion } from './player-motion.ts'
 import { sprayCode } from './protocol.ts'
 import type { SavedView } from './saved-position.ts'
 import { createSwingDoorPhysics } from './swing-doors.ts'
 import { type createTreeSwing, nearestSwing } from './tree-swing.ts'
-import type { Player, Point, Vec3 } from './types.ts'
+import type { Gesture, Player, Point, Vec3 } from './types.ts'
 import { floorAt, indoors, seats, walkable } from './venue.ts'
 import { createWashroomActions } from './washroom-actions.ts'
 import { createStallDoors } from './washroom-doors.ts'
@@ -38,6 +39,7 @@ export function createControls(
     balls: readonly VisibleBall[]
     nudge: (index: number) => void
     spray: (code: number) => void
+    gesture: (gesture?: Gesture) => void
     swings: ReturnType<typeof createTreeSwing>[]
     useWater: (index: number) => void
     muted: () => boolean
@@ -62,7 +64,8 @@ export function createControls(
   // Face the stage when returning to the outdoor audience. Orbit and follow
   // work normally from the first input onward.
   const atStage = stageDistanceSq(p[0], p[2]) < openAirRange ** 2 && stageLocal(p[0], p[2])[1] > 0
-  let yaw = view ? view.yaw % (2 * Math.PI) : atStage ? stageYaw : 0
+  const screenYaw = () => Math.atan2(p[0] - openAirPlacement.x, p[2] - openAirPlacement.z)
+  let yaw = view ? view.yaw % (2 * Math.PI) : atStage ? screenYaw() : 0
   let pitch = view ? clamp(view.pitch, -.88, 1.49) : atStage ? -.10 : .052
   let zoom = view ? clamp(view.zoom, .8, maxZoom) : 5.2
   let desiredYaw = yaw, desiredPitch = pitch, desiredZoom = zoom
@@ -85,7 +88,8 @@ export function createControls(
   let goal: Point | undefined
   let seat: Vec3 | undefined, seatTurn = 0, bench = false
   const pointers = new Map<number, Point>()
-  let pinch = 0, press: Point | undefined
+  let pinch = 0, press: Point | undefined, mouse: Point | undefined
+  let pressedDrink: string | undefined
 
   let fixedShot = false, firstFrame = true, focalScale = 1
   let blend: { eye: Vec3; target: Vec3; time: number } | undefined
@@ -113,7 +117,7 @@ export function createControls(
     const couch = player.seatPose === 'bench'
     const lap = onBuddhaLap(p[0], p[2])
     // Bisect the two sight lines so side couches see both the screen and crowd.
-    const screenAngle = Math.atan2(p[0] - openAirPlacement.x, p[2] - openAirPlacement.z)
+    const screenAngle = screenYaw()
     const crowdAngle = Math.atan2(p[0] - danceCenter[0], p[2] - danceCenter[2])
     const heading = couch
       ? Math.atan2(Math.sin(screenAngle) + Math.sin(crowdAngle), Math.cos(screenAngle) + Math.cos(crowdAngle))
@@ -173,6 +177,30 @@ export function createControls(
     mobile.reset()
     goal = undefined
   }
+  function canGesture() {
+    return player.gesture?.kind !== 'breakdance' && !player.seated && motion.airTime === undefined
+      && !inSea(p[0], p[2]) && player.handWashTime === undefined
+  }
+  function breakdance() {
+    if (!canGesture()) return
+    stopMoving()
+    player.motionBlend = 0
+    network.gesture({ kind: 'breakdance', startedAt: performance.now() * .001 })
+  }
+  function wave(held = false) {
+    if (!canGesture()) return
+    const now = performance.now() * .001
+    const current = player.gesture
+    const startedAt = current?.kind === 'wave' && now - current.startedAt < current.releaseAfter ? current.startedAt : now
+    goal = undefined
+    network.gesture({ kind: 'wave', startedAt, releaseAfter: held ? Infinity : waveLoopStart })
+  }
+  function releaseWave() {
+    const gesture = player.gesture
+    if (gesture?.kind !== 'wave' || gesture.releaseAfter !== Infinity) return
+    const elapsed = performance.now() * .001 - gesture.startedAt
+    network.gesture({ ...gesture, releaseAfter: Math.max(waveLoopStart, elapsed) })
+  }
   function interact() {
     if (motion.airTime === undefined && restroom.interact()) return stopMoving()
     const swing = currentSwing()
@@ -201,15 +229,25 @@ export function createControls(
     motion.jump()
   }
   const editor = createLayoutEditor(canvas, camera, eye, enabled, reset, signal)
-  const actions = { enabled: () => enabled() && !editor.active, interact, startJumping, spray }
+  const actions = { enabled: () => enabled() && !editor.active && player.gesture?.kind !== 'breakdance', interact, startJumping, spray }
   const mobile = createMobileControls(left, right, actions, signal)
   bindKeyboardInput({ canvas, keys, signal, ...actions })
 
+  function rayAt([x, y]: Point) {
+    return cameraRay(camera, x * 2 / innerWidth - 1, 1 - y * 2 / innerHeight, innerWidth / innerHeight)
+  }
+  function clearHover() {
+    mouse = undefined
+    canvas.parentElement?.removeAttribute('data-drink')
+  }
   function reset() {
+    releaseWave()
     pointers.clear()
+    clearHover()
     stopMoving()
     setSceneMouseDragging(canvas, false)
     press = undefined
+    pressedDrink = undefined
   }
   function span() {
     const [a, b] = pointers.values()
@@ -223,13 +261,16 @@ export function createControls(
   window.addEventListener('pointerdown', event => {
     if (!enabled() || event.button !== 0 || !isScenePointerTarget(event.target, canvas)) return
     canvas.focus({ preventScroll: true })
-    setSceneMouseDragging(canvas, true)
+    press = pointers.size === 0 ? [event.clientX, event.clientY] : undefined
+    pressedDrink = press && !editor.active ? pickDrink(eye, rayAt(press), p) : undefined
+    setSceneMouseDragging(canvas, !pressedDrink)
     canvas.setPointerCapture(event.pointerId)
     pointers.set(event.pointerId, [event.clientX, event.clientY])
-    press = pointers.size === 1 ? [event.clientX, event.clientY] : undefined
     if (pointers.size === 2) pinch = span()
   }, { signal })
+  window.addEventListener('pointerout', clearHover, { signal })
   window.addEventListener('pointermove', event => {
+    if (event.pointerType === 'mouse' && isScenePointerTarget(event.target, canvas)) mouse = [event.clientX, event.clientY]
     const last = pointers.get(event.pointerId)
     if (!last) return
     const dx = event.clientX - last[0], dy = event.clientY - last[1]
@@ -240,7 +281,8 @@ export function createControls(
       if (pinch && current) zoomBy(pinch / current)
       pinch = current
     } else {
-      if (!fixedShot) {
+      // Moving off a drink cancels the click without turning it into an orbit.
+      if (!fixedShot && !pressedDrink) {
         cancelSeatView()
         desiredYaw -= dx * .005
         desiredPitch = clamp(desiredPitch + dy * .005, -.88, 1.49)
@@ -252,11 +294,10 @@ export function createControls(
     if (!pointers.delete(event.pointerId)) return
     if (!pointers.size) setSceneMouseDragging(canvas, false)
     if (!editor.active && press && event.type === 'pointerup') {
-      const ray = cameraRay(camera, press[0] * 2 / innerWidth - 1, 1 - press[1] * 2 / innerHeight, innerWidth / innerHeight)
-      const drink = pickDrink(eye, ray, p)
-      if (drink) {
+      const ray = rayAt(press)
+      if (pressedDrink) {
         goal = undefined
-        network.chat(drink)
+        network.chat(pressedDrink)
       } else if (ray[1] < -.025 || eye[1] < 0) {
         const t = terrainReach(eye, ...ray, 600)
         const point = limitToIsland(eye[0] + ray[0] * t, eye[2] + ray[2] * t)
@@ -264,6 +305,7 @@ export function createControls(
       }
     }
     press = undefined
+    pressedDrink = undefined
   }
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) window.addEventListener(name, release, { signal })
   window.addEventListener('wheel', event => {
@@ -277,7 +319,8 @@ export function createControls(
     if (document.hidden) reset()
   }, { signal })
 
-  function update(dt: number, dance: number) {
+  function update(dt: number, dance: number, time: number) {
+    if (player.gesture && time - player.gesture.startedAt >= gestureDuration(player.gesture)) player.gesture = undefined
     const manual = editor.active || !!seatView || pointers.size > 0 || yaw !== desiredYaw || pitch !== desiredPitch || zoom !== desiredZoom
     if (seatView) {
       seatView.time += dt
@@ -309,7 +352,7 @@ export function createControls(
         goal = undefined
       }
     }
-    if (enabled() && isJumpHeld(keys)) startJumping()
+    if (actions.enabled() && isJumpHeld(keys)) startJumping()
     const length = Math.hypot(dx, dz)
     const walking = player.resolvedStyle.walkingDog || player.resolvedStyle.age.stroller
     // If two guests sat together, only the server's first arrival is broadcast as seated.
@@ -338,6 +381,7 @@ export function createControls(
     }
     const airTime = motion.airTime
     const swimming = motion.swimming
+    if (player.gesture?.kind === 'wave' && !canGesture()) network.gesture()
     player.motionBlend = swimming ? 0 : mix(player.motionBlend, Number(!!length), 1 - Math.exp(-19 * dt))
     player.mode = airTime !== undefined ? 'jump'
       : swimming ? (p[0] !== x || p[2] !== z ? 'swimMove' : 'swimStand')
@@ -414,12 +458,18 @@ export function createControls(
     if (firstFrame) focalScale = framing
     else if (focalScale !== framing) focalScale = filterCameraInput(focalScale, framing, 1 - Math.exp(-8 * dt))
     updateCameraMatrix(camera, eye, target, canvas.width, canvas.height, focalScale, eye[1] <= hall.height && indoors(eye[0], eye[2]) ? 125 : 600)
+    if (mouse) {
+      // The camera can move under a stationary cursor, even after a drag ends.
+      const drink = pressedDrink ?? (!pointers.size && actions.enabled() && pickDrink(eye, rayAt(mouse), p))
+      canvas.parentElement?.toggleAttribute('data-drink', !!drink)
+    }
     if (held) network.spray(sprayCode(held, Math.atan2(camera.forward[0], camera.forward[2])))
     firstFrame = false
     if (editor.active) {
       editor.draw()
       return
     }
+    if (player.gesture?.kind === 'breakdance') return
     const action = airTime === undefined && restroom.prompt()
     if (action) return action
     if (swing.rider === player) return prompts.getOff
@@ -433,5 +483,8 @@ export function createControls(
     interact()
     canvas.focus({ preventScroll: true })
   }
-  return { update, eye, camera, readView, mobile, reset, interact: activatePrompt, hinges: motion.hinges, stallDoors: motion.stallDoors, restroom }
+  return {
+    update, eye, camera, readView, mobile, reset, breakdance, wave, releaseWave, interact: activatePrompt,
+    hinges: motion.hinges, stallDoors: motion.stallDoors, restroom
+  }
 }

@@ -1,11 +1,11 @@
 import { readBinaryResponse } from './binary-response.ts'
-import { danceCount, danceFormat, danceFps, dancePositionScale } from './dance-assets.ts'
+import { danceFormat, danceFps, dancePositionScale } from './dance-assets.ts'
 import { mix } from './math.ts'
 import type { Vec3 } from './types.ts'
 
-const { frameSize } = danceFormat
+const { clipCount, frameSize } = danceFormat
 const frameBytes = frameSize * Int16Array.BYTES_PER_ELEMENT
-const sharedClips: (WeakRef<Int16Array> | undefined)[] = new Array(danceCount + 1)
+const sharedClips: (WeakRef<Int16Array> | undefined)[] = new Array(clipCount + 1)
 const downloads = new Map<number, { controller: AbortController; clip: Promise<Int16Array>; users: number }>()
 
 async function downloadClip(index: number, signal: AbortSignal, priority: RequestPriority) {
@@ -58,7 +58,7 @@ export function outdoorCrowdDance(seed: number, seconds: number) {
 }
 
 export function createCharacterDances(signal: AbortSignal) {
-  const clips: (Int16Array | undefined)[] = new Array(danceCount + 1)
+  const clips: (Int16Array | undefined)[] = new Array(clipCount + 1)
   const pending = new Map<number, Promise<void>>()
   const retryAfter: number[] = []
   let firstClip: Int16Array | undefined

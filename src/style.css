@@ -27,18 +27,19 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 [hidden] { display: none !important }
 #venue, #scene, #overlay, #loading, #hud { position: fixed; inset: 0; width: 100%; height: 100dvh; touch-action: none }
 #scene { z-index: 1; cursor: grab; outline: none }
+#venue[data-drink], #venue[data-drink] #scene { cursor: pointer }
 #scene:active { cursor: grabbing }
 #overlay { z-index: 2; pointer-events: none }
 #hud { touch-action: auto; z-index: 3; pointer-events: none; background: linear-gradient(#000000a6, transparent 17%, transparent 79%, #0000009c) }
-#hud button,#chat { pointer-events: auto }
+#hud button, #support, #chat { pointer-events: auto }
 #loading { display: grid; place-content: center; justify-items: center; gap: 20px; background: #000; z-index: 100; color: #bbb7ca }
 #loading canvas { position: absolute; inset: 0; width: 100%; height: 100% }
 #hud > header, #bar { position: absolute; left: max(var(--margin),env(safe-area-inset-left)); right: max(var(--margin),env(safe-area-inset-right)); display: flex; align-items: center; gap: 9px }
 /* Keep FPS and position updates inside the header. Mobile text can still paint below it. */
 #hud > header { top: max(var(--margin),env(safe-area-inset-top)); height: var(--tool-size); contain: size layout }
-.brand { display: flex; align-items: center; gap: .14em; color: var(--acid); font: italic 1000 2.45rem/.95 Arial,sans-serif; letter-spacing: -.08em; -webkit-text-stroke: .036em; transform: scaleX(1.05); transform-origin: left center }
-.brand img { height: .88em }
-.location { display: grid; border-left: 1px solid #fff5; margin-left: 18px; padding-left: 18px; line-height: 1.25; text-shadow: 0 1px 5px #000 }
+#support { width: var(--tool-size); flex: none; border-radius: 50%; filter: drop-shadow(0 2px 4px #0008) }
+#support:is(:hover, :focus-visible) { filter: drop-shadow(0 0 7px #ffcf5280) }
+.location { display: grid; line-height: 1.25; text-shadow: 0 1px 5px #000 }
 #online { color: #dddbe5; font-size: 12px; margin-top: 3px }
 #online::before,#chat-toggle i { content: ''; display: inline-block; vertical-align: 1px; border-radius: 100%; background: var(--acid); width: 7px; height: 7px; margin-right: 6px }
 #online.offline::before { background: #ffa062 }
@@ -75,6 +76,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 /* The portrait and composer share a fixed baseline as the history opens above. */
 #chat {
   --expanded-width: 358px;
+  font-family: Iansui, system-ui, sans-serif;
   --portrait-size: 36px;
   position: absolute; bottom: 0; left: 0; z-index: 4;
   width: var(--compact-width); background: #0d0c17f2; touch-action: auto;
@@ -90,8 +92,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 #chat-toggle kbd { color: #cbc9d8; background: #fff1; border: 1px solid #ffffff20; border-radius: 5px; padding: 0 5px }
 #bar #chat-toggle kbd svg { width: 16px; height: 19px; stroke-width: 2.4 }
 #chat-toggle i { position: absolute; top: -3px; right: 0; margin: 0; width: 10px; height: 10px; box-shadow: 0 0 0 2px #0d0c17 }
-.chat-header { height: 44px; display: flex; justify-content: space-between; align-items: center; color: var(--acid); padding-left: 14px }
-#close-chat { width: 44px; color: #cbc9d8 }
+.chat-header { height: 44px; display: flex; align-items: center }
+#chat-reactions { display: flex; flex: 1; height: 100%; font: 22px/1 system-ui }
+#chat-reactions button { flex: 1 }
+#close-chat { margin-left: auto; width: 44px; color: #cbc9d8 }
 #messages {
   max-height: min(231px, 32dvh, max(0px, 100dvh - var(--keyboard, 0px) - 128px));
   /* Keep the vertical insets outside the scrolling text. */
@@ -146,8 +150,6 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
   :root { --margin: 12px; --tool-size: 38px }
   #chat-toggle kbd,#fullscreen { display: none }
   #hud > header { gap: 6px }
-  .brand { font-size: 1.72rem }
-  .location { padding-left: 10px; margin-left: 9px }
   #online { font-size: 11px }
   #hud > header svg, #bar svg { width: 19px; height: 19px }
   #bar { --bar-height: 44px; --compact-width: 90px }
@@ -166,6 +168,7 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
   #destination-controls:has(> #mobile-actions:not([hidden])) { right: 12px }
 }
 #audio button:not([data-silent]) .silent,#audio [data-silent] .sound { display: none }
+#night[aria-pressed=false] .moon, #night[aria-pressed=true] .dusk { display: none }
 #audio [data-silent] { color: var(--acid) }
 
 @media (max-width: 440px) {
@@ -180,10 +183,10 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
   #prompt, #hud #prompt:disabled { padding-inline: 6px; gap: 5px; font-size: 12px }
 }
 @media (max-width: 355px) {
+  #hud > header { gap: 4px }
   #media-controls button { width: 30px }
   #media-controls #dance { width: 42px }
   #prompt kbd, #prompt kbd.touch { width: 21px; height: 21px }
-  .brand { font-size: 1.48rem }
 }
 #audio [data-retry]::after, #audio [data-native]::after {
   content: 'Retry music';
@@ -208,13 +211,13 @@ body[data-avatar-designer] :is(#hud,#overlay,#berghain-video-wall,#open-air-vide
   border: var(--edge);
   border-radius: 24px;
   color: #fff;
-  background: #13121cf5;
+  background: #13121c;
   box-shadow: 0 24px 80px #0009;
 }
-#profile-setup::backdrop { background: #05040e99; backdrop-filter: blur(12px) }
+#profile-setup::backdrop { background: #05040e66 }
 #profile-setup form { display: grid; gap: 21px; padding: clamp(20px, 6vw, 32px); font-weight: 600 }
-#profile-setup .brand { font-size: 1.75rem }
-#profile-heading { margin-top: 12px; font-size: 1.7rem; font-weight: 750; letter-spacing: -.035em; outline: none }
+.brand { width: 56px; margin: auto }
+#profile-heading { margin-top: 6px; text-align: center; font-size: 1.7rem; font-weight: 750; letter-spacing: -.035em; outline: none }
 #profile-setup input[name=nickname], #profile-setup .choices span, #profile-setup button {
   display: flex; justify-content: center; align-items: center; gap: 8px;
   width: 100%; min-height: 46px; border-radius: 12px; border: var(--edge); background: #ffffff08;

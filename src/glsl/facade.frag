@@ -13,6 +13,7 @@ uniform float entrance;
 uniform vec3 windowSize;
 uniform sampler2D haze;
 out vec4 pixel;
+#include "./atmosphere.glsl"
 
 float grain(vec2 q) {
   vec3 a = fract(q.xyx * vec3(.1031,.103,.0973));
@@ -37,7 +38,7 @@ vec3 glass(vec3 n, vec3 v) {
   vec2 clear = smoothstep(vec2(.037,.016) - aa, vec2(.037,.016) + aa, edge);
   float angle = 1. - abs(dot(n, v));
   vec3 sky = mix(vec3(.12,.15,.23), vec3(.43,.42,.55), angle*angle);
-  vec3 reflection = sky * (.35 + .35 * drop + .11 * smoke);
+  vec3 reflection = skylight(sky) * (.35 + .35 * drop + .11 * smoke);
   return mix(vec3(.027,.032,.047) + light * .07, reflection + light, clear.x * clear.y);
 }
 
@@ -51,7 +52,7 @@ void main() {
     float stone = .93 + .1 * grain(floor(wall * vec2(1.2,.26))) + .24 * (grain(floor(wall * 80.)) - .5) * grainScale;
     vec3 sky = vec3(.55,.604,.76) * (.85 + .32 * n.y);
     vec3 sun = vec3(.32,.19,.12) * max(dot(n, normalize(vec3(-.84,.24,.43))), 0.);
-    color = tint * stone * (sky + sun) * (.56 + .44 * smoothstep(0., 2., p.y));
+    color = tint * stone * skylight(sky + sun) * (.56 + .44 * smoothstep(0., 2., p.y));
     vec3 toLamp = p - vec3(entrance,3.4,.48);
     color += vec3(.42,.36,.25) * exp(-.17 * dot(toLamp,toLamp));
     if (kind == 3) {

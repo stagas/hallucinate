@@ -1,11 +1,31 @@
 import { expect, test } from 'bun:test'
+import { createPlayer, spawnOnRock } from '../src/actors.ts'
 import { createBeachBalls, stepBeachBalls } from '../src/ball-physics.ts'
 import { ballRadius } from '../src/beach-balls.ts'
 import { characterRunSpeed, characterSoleHeight } from '../src/character-data.ts'
+import { streetLooks } from '../src/character-style.ts'
+import { openAirPlacement } from '../src/open-air.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import { rock, rockTop } from '../src/rock.ts'
 import type { Vec3 } from '../src/types.ts'
 import { floorAt, walkable } from '../src/venue.ts'
+
+test('new arrivals stand on separate rock facets facing the outdoor screen', () => {
+  const player = createPlayer(streetLooks[0].style, [0, 0, 0], 1)
+  spawnOnRock(player)
+  expect(player.position[0]).toBe(rock.x)
+  expect(player.position[2]).toBe(rock.z)
+  const occupied: Vec3[] = []
+  for (let i = 0; i < 7; i++) {
+    spawnOnRock(player, (x, z) => occupied.every(([px, , pz]) => Math.hypot(px - x, pz - z) >= .75))
+    const [x, y, z] = player.position
+    expect(occupied).not.toContainEqual(player.position)
+    expect(y).toBeGreaterThan(1)
+    expect(y).toBeCloseTo(floorAt(x, z, .19) + characterSoleHeight)
+    expect(player.turn).toBeCloseTo(Math.atan2(openAirPlacement.x - x, openAirPlacement.z - z))
+    occupied.push([...player.position])
+  }
+})
 
 test('the landing height follows each rendered rock facet', () => {
   for (const [a, b, c] of rockTop) {

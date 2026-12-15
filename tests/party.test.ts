@@ -17,17 +17,20 @@ import { accessories, characterAgeIndex, normalizePlayerStyle, streetLooks, vali
 import { C_CHAT, C_NICKNAME, decodeChatMessage, decodeNickname, encodeClientChat, S_CHAT, S_CHAT_HISTORY, S_NICKNAME } from '../src/chat-protocol.ts'
 import { berghainPlaybackRoute, type ClubPlayback } from '../src/club-playback.ts'
 import { crowdContact, staffForBars } from '../src/crowd-motion.ts'
-import { danceCount, danceFormat } from '../src/dance-assets.ts'
+import { danceFormat } from '../src/dance-assets.ts'
 import { createDancerBatch, createDancerClip, type DancerBatch } from '../src/dancer-batch.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from '../src/door-protocol.ts'
 import { islandZ, limitToIsland, seaLevel, swimLimit, wadingDepth } from '../src/island.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import {
+  decodeGesture,
   decodeLeave,
   decodeRoomState,
   decodeServerMotion,
   decodeSpawn,
   encodeClientMotion,
+  encodeGesture,
+  gesturePacket,
   type MotionPacket,
   protocolVersion,
   S_LEAVE,
@@ -102,6 +105,48 @@ async function schedule() {
   expect(response.status).toBe(200)
   return await response.json() as ClubPlayback
 }
+
+test('breakdance keeps one start time across motion updates and late joins', async () => {
+  const a = await joinRoom('Breaker'), b = await joinRoom('Observer')
+  try {
+    const gesture = { kind: 'breakdance', startedAt: a.state.serverTime * .001 - 2.1 } as const
+    a.socket.send(encodeGesture(gesture))
+    a.socket.send(encodeGesture({ ...gesture, startedAt: gesture.startedAt + .05 }))
+    a.socket.send(encodeClientMotion({ ...motion, idleClipIndex: 3 }))
+    const update = await b.take(gesturePacket)
+    expect(update.getUint16(1)).toBe(a.state.selfId)
+    expect(decodeGesture(update, 3)).toEqual(gesture)
+    expect(decodeServerMotion(await b.take(S_MOTION)).idleClipIndex).toBe(3)
+    const c = await joinRoom('Arrival')
+    try {
+      expect(decodeGesture(await c.take(gesturePacket), 3)).toEqual(gesture)
+    } finally { c.socket.close() }
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})
+
+test('a held wave and its release stay in phase for observers and late arrivals', async () => {
+  const a = await joinRoom('Waver'), b = await joinRoom('Observer')
+  try {
+    const wave = { kind: 'wave', startedAt: a.state.serverTime * .001 - 5, releaseAfter: Infinity } as const
+    a.socket.send(encodeGesture(wave))
+    expect(decodeGesture(await b.take(gesturePacket), 3)).toEqual(wave)
+    const c = await joinRoom('Arrival')
+    try {
+      expect(decodeGesture(await c.take(gesturePacket), 3)).toEqual(wave)
+      const release = { ...wave, releaseAfter: 5 }
+      a.socket.send(encodeGesture(release))
+      for (const peer of [b, c]) expect(decodeGesture(await peer.take(gesturePacket), 3)).toEqual(release)
+      a.socket.send(encodeGesture(undefined))
+      expect(decodeGesture(await c.take(gesturePacket), 3)).toBeUndefined()
+    } finally { c.socket.close() }
+  } finally {
+    a.socket.close()
+    b.socket.close()
+  }
+})
 
 test('spray buttons and camera direction reach peers and late joiners independently of pose', async () => {
   const a = await joinRoom('Sprayer'), b = await joinRoom('Observer')
@@ -443,7 +488,7 @@ test('avatar presets and chat limits agree with the wire format', () => {
 })
 
 test('all dance clips decode to complete joint frames', async () => {
-  for (let i = 1; i <= danceCount; i++) {
+  for (let i = 1; i <= danceFormat.clipCount; i++) {
     const bytes = await readBinaryResponse(new Response(Bun.file('public' + danceFormat.path(i))))
     const frameBytes = danceFormat.frameSize * Int16Array.BYTES_PER_ELEMENT
     expect(bytes.byteLength % frameBytes).toBe(0)
@@ -539,13 +584,30 @@ test('the entrance bisects the facade and the indoor bars mirror each other', ()
   }
 })
 
-test('both indoor bars offer the same 24 drinks from nearby shelf hits', () => {
+test('four staggered shelves on each bar leave the gaps between drinks clear', () => {
+  for (const [side, center] of barCenters.entries()) {
+    const tiles = barTiles.slice(side * 24, (side + 1) * 24)
+    const heights = new Set(tiles.map(tile => tile.y))
+    expect(heights.size).toBe(4)
+    for (const [row, y] of [...heights].entries()) {
+      const shelf = tiles.filter(tile => tile.y === y)
+      expect(shelf).toHaveLength(6)
+      const x = (shelf[2].x + shelf[3].x) / 2
+      expect(Math.abs(x) > Math.abs(center)).toBe(row % 2 === 0)
+      expect(pickDrink([x, y, -6], [0, 0, 1], [center, 0, -4])).toBeUndefined()
+    }
+  }
+})
+
+test('both indoor bars offer all 24 drinks up close and across the hall', () => {
   expect(staffForBars()).toHaveLength(3)
   expect(barTiles).toHaveLength(48)
   for (const [i, tile] of barTiles.entries()) {
     const eye: [number, number, number] = [tile.x, tile.y, tileZ - 6]
     expect(pickDrink(eye, [0, 0, 1], [tile.x, 0, -4])).toBe(drinks[i % 24])
-    expect(pickDrink(eye, [0, 0, 1], [tile.x, 0, -20])).toBeUndefined()
+    expect(pickDrink([0, 1.5, -24], [tile.x, tile.y - 1.5, tileZ + 24], [0, 0, -20])).toBe(drinks[i % 24])
+    expect(pickDrink(eye, [0, 0, -1], [tile.x, 0, -4])).toBeUndefined()
+    expect(pickDrink([tile.x, .2, -3.3], [0, tile.y - .2, tileZ + 3.3], [tile.x, 0, -4])).toBeUndefined()
   }
 })
 

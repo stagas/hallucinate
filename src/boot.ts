@@ -1,7 +1,7 @@
 import './style.css'
 import fragment from './glsl/loading.frag'
 import { backdropVertex, marquee } from './marquee.ts'
-import { adaptiveEconomy, renderRatio } from './render-quality.ts'
+import { adaptiveEconomy, reduceFlashing, renderRatio } from './render-quality.ts'
 import { createProgram } from './webgl.ts'
 
 const loading = document.querySelector<HTMLElement>('#loading')!
@@ -16,6 +16,7 @@ function showMarquee() {
   gl.useProgram(program)
   marquee(gl)
   const economy = adaptiveEconomy()
+  const steady = reduceFlashing()
   function draw(stamp: number) {
     if (!gl || loading.hidden) return
     const scale = renderRatio(economy)
@@ -26,7 +27,7 @@ function showMarquee() {
     }
     gl.viewport(0, 0, w, h)
     gl.uniform1f(aspect, w / h)
-    gl.uniform1f(time, stamp * .001)
+    gl.uniform1f(time, steady ? 0 : stamp * .001)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     frame = requestAnimationFrame(draw)
   }
@@ -52,5 +53,5 @@ async function boot() {
 boot().catch(error => {
   console.error(error)
   loading.hidden = false
-  loading.textContent = 'Could not enter Party. ' + (error instanceof Error ? error.message : String(error))
+  loading.textContent = 'Could not enter hallucinate. ' + (error instanceof Error ? error.message : String(error))
 })

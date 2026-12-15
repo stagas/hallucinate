@@ -1,6 +1,6 @@
 import { jumpDuration } from './character-jump.ts'
 import { styleFields } from './character-style.ts'
-import type { JetpackFlight, PicnicPose, PlayerStyle, SeatPose, Vec3 } from './types.ts'
+import type { Gesture, JetpackFlight, PicnicPose, PlayerStyle, SeatPose, Vec3 } from './types.ts'
 
 export const C_MOTION = 1
 export const S_ROOM_STATE = 2
@@ -10,10 +10,11 @@ export const S_SPAWN = 7
 export const C_HEARTBEAT = 9
 export const S_ONLINE = 10
 export const waterPacket = 16
+export const gesturePacket = 27
 
 export const roomCount = 1
 export const positionScale = 100
-export const protocolVersion = 65
+export const protocolVersion = 67
 
 const angleScale = 256 / (Math.PI * 2)
 const motionSize = 15
@@ -103,6 +104,29 @@ export function encodeHeartbeat() {
   view.setUint8(0, C_HEARTBEAT)
 
   return data
+}
+
+// The payload length distinguishes cancel, breakdance and wave. Only starts
+// use room time. The wave's release delay is relative to that same start.
+export function encodeGesture(gesture: Gesture | undefined, id?: number) {
+  const offset = id === undefined ? 1 : 3
+  const view = new DataView(new ArrayBuffer(offset + (!gesture ? 0 : gesture.kind === 'wave' ? 16 : 8)))
+  view.setUint8(0, gesturePacket)
+  if (id !== undefined) view.setUint16(1, id)
+  if (gesture) view.setFloat64(offset, gesture.startedAt)
+  if (gesture?.kind === 'wave') view.setFloat64(offset + 8, gesture.releaseAfter)
+  return view.buffer
+}
+
+export function decodeGesture(view: DataView, offset = 1): Gesture | undefined {
+  if (view.byteLength === offset) return
+  const startedAt = view.getFloat64(offset)
+  if (!Number.isFinite(startedAt)) throw new Error('Invalid gesture start')
+  if (view.byteLength === offset + 8) return { kind: 'breakdance', startedAt }
+  expectSize(view, offset + 16)
+  const releaseAfter = view.getFloat64(offset + 8)
+  if (!(releaseAfter >= 0)) throw new Error('Invalid wave release')
+  return { kind: 'wave', startedAt, releaseAfter }
 }
 
 export function encodeOnline(count: number) {

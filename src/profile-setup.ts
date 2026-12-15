@@ -24,12 +24,12 @@ export function chooseProfile(signal: AbortSignal): Promise<Profile> {
   dialog.innerHTML = `
     <form>
       <header>
-        <div class="brand"><img src="/party.svg" alt="">PARTY</div>
+        <img class="brand" src="/icons/pill-192.png" alt="hallucinate">
         <h1 id="profile-heading">Who's dancing?</h1>
       </header>
       <label>Nickname
         <input name="nickname" autofocus autocomplete="nickname" maxlength="${nicknameMaxLength}" required
-          placeholder="Your name in Party" enterkeyhint="next">
+          placeholder="Your nickname" enterkeyhint="next">
       </label>
       <fieldset><legend>Body type</legend><div class="choices"></div></fieldset>
       <fieldset><legend>Skin tone</legend><div class="choices tones"></div></fieldset>

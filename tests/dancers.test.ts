@@ -5,7 +5,7 @@ import { characterSoleHeight } from '../src/character-data.ts'
 import { createPartyDraw } from '../src/character-draw.ts'
 import { streetHairMeshes } from '../src/character-street-hair.ts'
 import { accessories, bottomColors, defaultPlayerStyle } from '../src/character-style.ts'
-import { danceCount, danceFormat, danceFps } from '../src/dance-assets.ts'
+import { breakdanceClip, breakdanceDuration, danceCount, danceFormat, danceFps, waveClip, waveDuration, waveLoopStart } from '../src/dance-assets.ts'
 import { createDancerBatch, createDancerBuffer, cullDancers } from '../src/dancer-batch.ts'
 import { testRig } from './character-rig.ts'
 
@@ -26,6 +26,50 @@ test('nearby dancers have different tops, bottoms and clips throughout the venue
       expect(a.idleClipIndex).not.toBe(b.idleClipIndex)
     }
   }
+})
+
+test('breakdance follows elapsed time through the handstand and returns to the selected dance', async () => {
+  const clips: Int16Array[] = []
+  for (const index of [1, breakdanceClip]) {
+    const bytes = Bun.gunzipSync(await Bun.file('public' + danceFormat.path(index)).bytes())
+    clips[index] = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2)
+  }
+  expect(clips[breakdanceClip].length).toBe(breakdanceDuration * danceFps * danceFormat.frameSize)
+  const actor = createPlayer(defaultPlayerStyle, [0, characterSoleHeight, -40], 1)
+  actor.idleClipIndex = 1
+  const draw = createPartyDraw(await testRig(), streetHairMeshes('pants', 0), clips)
+  const headHeight = (time: number, song: number) => draw(actor, [], [0, 2, -38], time, song).hair[2]
+  actor.gesture = { kind: 'breakdance', startedAt: 10 }
+  expect(headHeight(12.5, 23)).toBeLessThan(.45)
+  expect(headHeight(12.5, 240)).toBeLessThan(.45)
+  const end = headHeight(10 + breakdanceDuration, 240)
+  actor.gesture = undefined
+  expect(end).toBeGreaterThan(1)
+  expect(end).toBeCloseTo(headHeight(17, 240))
+})
+
+test('the Club wave lifts both hands, loops while held and lowers them on release', async () => {
+  const bytes = Bun.gunzipSync(await Bun.file('public' + danceFormat.path(waveClip)).bytes())
+  const clips: Int16Array[] = []
+  clips[waveClip] = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2)
+  expect(clips[waveClip].length).toBe(waveDuration * danceFps * danceFormat.frameSize)
+  const actor = createPlayer({ ...defaultPlayerStyle, hairIndex: 0 }, [0, characterSoleHeight, -40], 1)
+  const draw = createPartyDraw(await testRig(), [], clips)
+  const raised = (time: number) => {
+    const { vertices } = draw(actor, [], [0, 2, -38], time, 0)
+    const sides = new Set<number>()
+    for (let i = 0; i < vertices.length; i += 11) {
+      if (vertices[i + 1] > 1.8) sides.add(Math.sign(vertices[i]))
+    }
+    return sides.size
+  }
+  actor.gesture = { kind: 'wave', startedAt: 0, releaseAfter: waveLoopStart }
+  expect(raised(.8)).toBe(2)
+  expect(raised(1.95)).toBe(0)
+  actor.gesture = { kind: 'wave', startedAt: 2, releaseAfter: Infinity }
+  expect(raised(7)).toBe(2)
+  actor.gesture.releaseAfter = 5
+  expect(raised(8)).toBe(0)
 })
 
 test('indexed hair preserves triangle order, hard edges and dye on every cut', async () => {

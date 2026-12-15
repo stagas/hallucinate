@@ -1,7 +1,7 @@
 import { passes } from './render-passes.ts'
 import { ballRadius, ballStarts, type VisibleBall } from './beach-balls.ts'
 import { doorX, hall } from './berghain.ts'
-import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
+import { boundsInFrustum, type CameraMatrix, highestViewRayY } from './camera-matrix.ts'
 import { buildFacade, roofHeight, windowSize } from './club-facade.ts'
 import facadeFragment from './glsl/facade.frag'
 import facadeVertex from './glsl/facade.vert'
@@ -11,6 +11,7 @@ import skyFragment from './glsl/sky.frag'
 import { createGrass } from './grass.ts'
 import { beachWidth, inSea, seaLevel } from './island.ts'
 import { backdropVertex } from './marquee.ts'
+import { createStars, galacticPole } from './stars.ts'
 import type { Vec3 } from './types.ts'
 import { setupVertexArray } from './vertex-array-setup.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
@@ -25,13 +26,12 @@ export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTex
   for (const program of [sky, island]) {
     gl.useProgram(program)
     gl.uniform3f(programUniformLocation(gl, program, 'sunDirection'), -.885, -.082, .458)
-    // Above the gap between the tree and stage, seen from the courtyard.
-    gl.uniform3f(programUniformLocation(gl, program, 'moonDirection'), .53828, .34978, .76675)
   }
   const u = (name: string) => programUniformLocation(gl, sky, name)
   gl.useProgram(sky)
   gl.uniform1f(u('sunRadius'), .027)
   gl.uniform1f(u('moonRadius'), .019)
+  gl.uniform3fv(u('galacticPole'), galacticPole)
   gl.uniform1f(u('cityNight'), .63)
   gl.uniform3f(u('skyHorizon'), .46, .45, .57)
   gl.uniform3f(u('skyZenith'), .055, .084, .20)
@@ -54,7 +54,8 @@ export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTex
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW)
   gl.bindVertexArray(null)
   const wakes = new Float32Array(4 * ballStarts.length)
-  function ground(camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3, balls: readonly VisibleBall[]) {
+  let stars: ReturnType<typeof createStars> | undefined
+  function ground(camera: CameraMatrix, eye: Vec3, time: number, feet: Vec3, balls: readonly VisibleBall[], night: boolean, reduced: boolean) {
     if (passes.grass || passes.ground) grass(camera, eye, time, feet)
     if (passes.ground) {
       gl.useProgram(island)
@@ -84,7 +85,7 @@ export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTex
     gl.uniform3fv(u('skyForward'), forward)
     gl.uniform3f(u('skyRight'), right[0] * width, right[1] * width, right[2] * width)
     gl.uniform3f(u('skyUp'), up[0] * height, up[1] * height, up[2] * height)
-    gl.uniform2f(u('cloudDrift'), time * .004, 0)
+    if (!night) gl.uniform2f(u('cloudDrift'), time * .004, 0)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, noise)
     gl.bindVertexArray(null)
@@ -92,6 +93,10 @@ export async function createExterior(gl: WebGL2RenderingContext, noise: WebGLTex
     gl.depthRange(1, 1)
     gl.depthFunc(gl.EQUAL)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+    if (night && highestViewRayY(camera, width, height) > 0) {
+      stars ??= createStars(gl)
+      stars(camera.viewProjection, reduced ? 0 : time)
+    }
     gl.depthFunc(gl.LESS)
     gl.depthRange(0, 1)
   }

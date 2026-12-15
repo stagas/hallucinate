@@ -43,7 +43,7 @@ void main() {
   vec3 tint = grassColor(light.rgb, growth, wind.y);
   vec3 sun = mix(vec3(.015,.083,.061), vec3(.164,.134,.012), root.w);
   sun *= .7 + growth.y*.62 + wind.y;
-  vec3 blade = tint * (.44 + tip * (.91 + root.w*.62)) + tip * sun;
+  vec3 blade = tint * (.44 + tip * (.91 + root.w*.62)) + tip * skylight(sun);
   // Lose contrast before tips become subpixel, especially at grazing angles.
   color = mix(blade, tint, smoothstep(6.,15.,d));
 }

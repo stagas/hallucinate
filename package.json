@@ -1,5 +1,5 @@
 {
-  "name": "party",
+  "name": "hallucinate",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -17,6 +17,7 @@
     "bench": "BENCH=1 bun run test:browser"
   },
   "dependencies": {
+    "@fontsource/iansui": "^5.3.2",
     "fflate": "^0.8.2"
   },
   "devDependencies": {

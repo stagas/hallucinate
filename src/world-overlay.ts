@@ -16,6 +16,7 @@ type Drawing = {
 type OverlayItem = { current?: Drawing; painted?: Drawing; order: number }
 
 const paintInset = 10
+export const labelArrowHeight = 6
 
 function intersects(a: Bounds, b: Bounds) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
@@ -170,8 +171,7 @@ type OverlayText = {
   weight: number
   lineHeight: number
   color: string
-  appearance?: 'nickname' | 'speech' | 'caption'
-  reaction?: string
+  appearance?: 'nickname' | 'caption'
 }
 
 const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined
@@ -237,48 +237,41 @@ function createTextGraphic(
   ctx: CanvasRenderingContext2D,
   family: string,
   value: string,
-  { maxWidth, size, weight, lineHeight, color, appearance, reaction }: OverlayText
+  { maxWidth, size, weight, lineHeight, color, appearance }: OverlayText
 ): OverlayGraphic {
+  if (appearance) family = 'Iansui, ' + family
   const font = `${weight} ${size}px ${family}`
   ctx.font = font
-  const bubble = appearance === 'speech'
-  const horizontalPadding = bubble ? 9 : 0
-  const verticalPadding = bubble ? 5 : 0
-  const available = Math.max(1, maxWidth - horizontalPadding * 2)
-  const reactionBubbles = reaction ? reaction.split(' ') : []
-  const reactionLimit = available * 0.75
-  while (reactionBubbles.length > 1 && ctx.measureText(reactionBubbles.join(' ')).width > reactionLimit) reactionBubbles.shift()
-  const reactionText = reactionBubbles.join(' ')
-  const reactionWidth = reaction ? ctx.measureText(reactionText).width + 4 : 0
-  const wrap = bubble || appearance === 'caption' ? balanceText : wrapText
-  const lines = reaction ? [fitText(ctx, value, available - reactionWidth, '…')] : wrap(ctx, value, available)
-  const contentWidth = Math.ceil(Math.max(...lines.map(line => ctx.measureText(line).width)) + reactionWidth)
-  const width = Math.max(appearance === 'nickname' ? 10 : 1, contentWidth + horizontalPadding * 2)
-  const height = lines.length * lineHeight + verticalPadding * 2
+  const wrap = appearance === 'caption' ? balanceText : wrapText
+  const lines = wrap(ctx, value, maxWidth)
+  const contentWidth = Math.ceil(Math.max(...lines.map(line => ctx.measureText(line).width)))
+  const width = Math.max(appearance ? 10 : 1, contentWidth)
+  const textHeight = lines.length * lineHeight
+  const height = textHeight + (appearance ? labelArrowHeight : 0)
   return {
     width,
     height,
     draw(ctx) {
-      if (bubble) {
-        ctx.beginPath()
-        ctx.roundRect(0.5, 0.5, width - 1, height - 1, 8)
-        ctx.fillStyle = 'rgb(12 10 9 / 85%)'
-        ctx.fill()
-        ctx.lineWidth = 1
-        ctx.strokeStyle = color
-        ctx.stroke()
-      }
       ctx.font = font
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      const center = width / 2 - reactionWidth / 2
+      const center = width / 2
       const { a: scaleX, d: scaleY, e: originX, f: originY } = ctx.getTransform()
       // Snap in backing-canvas pixels so fractional canvas scaling cannot shift the outline offsets.
       const pixelX = Math.round(originX + center * scaleX)
       for (const [i, line] of lines.entries()) {
-        const y = verticalPadding + (i + 0.5) * lineHeight
+        const y = (i + 0.5) * lineHeight
         const pixelY = Math.round(originY + y * scaleY)
-        if (appearance) {
+        if (appearance === 'caption') {
+          ctx.fillStyle = '#000'
+          for (let dy = -3; dy <= 3; dy++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              if (dx !== 0 || dy !== 0) {
+                ctx.fillText(line, (pixelX + dx - originX) / scaleX, (pixelY + dy - originY) / scaleY)
+              }
+            }
+          }
+        } else if (appearance === 'nickname') {
           ctx.lineJoin = 'round'
           ctx.lineWidth = 5 / scaleX
           ctx.strokeStyle = '#000'
@@ -287,16 +280,12 @@ function createTextGraphic(
         ctx.fillStyle = color
         ctx.fillText(line, (pixelX - originX) / scaleX, (pixelY - originY) / scaleY)
       }
-      if (reaction) {
-        ctx.textAlign = 'right'
-        ctx.fillText(reactionText, width - horizontalPadding, height / 2)
-      }
-      if (appearance === 'nickname') {
-        ctx.fillStyle = '#fff'
+      if (appearance) {
+        ctx.fillStyle = color
         ctx.beginPath()
-        ctx.moveTo(width / 2 - 5, height)
-        ctx.lineTo(width / 2 + 5, height)
-        ctx.lineTo(width / 2, height + 6)
+        ctx.moveTo(center - 5, textHeight)
+        ctx.lineTo(center + 5, textHeight)
+        ctx.lineTo(center, height)
         ctx.fill()
       }
     }
