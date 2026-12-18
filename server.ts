@@ -10,13 +10,14 @@ import { ballRepair, checkInterval, createSharedCrowd, crowdBit, crowdPacket, en
 import { stepBeachBalls } from './src/ball-physics.ts'
 import { berghainPlaybackResponse, nextVideo } from './server/berghain-playback.ts'
 import { chatHistory, saveChatMessage } from './server/chat-history.ts'
+import { moderate } from './server/moderation.ts'
 import { adminReply, C_ADMIN_LOGIN, C_NEXT_VIDEO, decodeAdminText, encodePlayback, S_ADMIN } from './src/admin-protocol.ts'
 import { ballInterval, ballPacket, encodeBalls, readBalls } from './src/beach-balls.ts'
 import { hall } from './src/berghain.ts'
 import { buddha, onBuddhaLap } from './src/buddha.ts'
 import { characterSoleHeight } from './src/character-data.ts'
 import { normalizePlayerStyle, validatePlayerStyle } from './src/character-style.ts'
-import { C_CHAT, C_NICKNAME, decodeClientChat, encodeChatMessage, encodeNickname } from './src/chat-protocol.ts'
+import { C_CHAT, C_NICKNAME, decodeClientChat, encodeChatMessage, encodeNickname, nicknameReply, S_NICKNAME_RESULT, type ChatMessage } from './src/chat-protocol.ts'
 import { berghainPlaybackRoute } from './src/club-playback.ts'
 import { danceCount, gestureDuration, waveLoopStart } from './src/dance-assets.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from './src/door-protocol.ts'
@@ -31,6 +32,7 @@ import {
   encodeServerMotion,
   encodeSpawn,
   gesturePacket,
+  type MotionPacket,
   protocolToScene,
   protocolVersion,
   sceneToProtocol,
@@ -46,10 +48,16 @@ import { fixtures, type Stall, stallAt, stalls, washroom } from './src/washroom.
 type Session = {
   id: number
   name?: string
+  checkingName?: boolean
+  pendingSpawn?: MotionPacket
   state?: SpawnPacket
   rateReset: number
   messages: number
   chats: number
+  names: number
+  chatQueue?: Promise<void>
+  pendingChats: number
+  recentChat: string[]
   admin: boolean
   logins: number
   lastRepair?: number
@@ -139,12 +147,54 @@ function join(ws: ServerWebSocket<Session>, state: SpawnPacket) {
   ws.publish(room, encodeNickname(id, name))
 }
 
+async function checkNickname(ws: ServerWebSocket<Session>, name: string) {
+  const data = ws.data
+  if (++data.names > 4 || data.checkingName) {
+    ws.sendBinary(new Uint8Array([S_NICKNAME_RESULT, nicknameReply.unavailable]))
+    return
+  }
+  data.checkingName = true
+  const result = await moderate(name)
+  data.checkingName = false
+  if (ws.readyState !== WebSocket.OPEN) return
+  ws.sendBinary(new Uint8Array([S_NICKNAME_RESULT, nicknameReply[result]]))
+  if (result !== 'allowed') {
+    data.pendingSpawn = undefined
+    return
+  }
+  data.name = name
+  if (data.state) ws.publish(room, encodeNickname(data.id, name))
+  else if (data.pendingSpawn) {
+    move(ws, data.pendingSpawn)
+    data.pendingSpawn = undefined
+  }
+}
+
+function queueChat(ws: ServerWebSocket<Session>, message: ChatMessage) {
+  const data = ws.data
+  // Keep each sender in order without blocking movement or other guests.
+  if (data.pendingChats >= 8) return
+  data.pendingChats++
+  data.chatQueue = (data.chatQueue ?? Promise.resolve()).then(async () => {
+    if (ws.readyState !== WebSocket.OPEN) return
+    const result = await moderate(message.text, data.recentChat)
+    if (ws.readyState !== WebSocket.OPEN) return
+    const packet = encodeChatMessage(message)
+    ws.sendBinary(packet)
+    if (result !== 'allowed') return
+    saveChatMessage(room, message)
+    data.recentChat.push(message.text)
+    if (data.recentChat.length > 3) data.recentChat.shift()
+    ws.publish(room, packet)
+  }).catch(error => console.error('[hallucinate] Could not deliver chat', error)).finally(() => data.pendingChats--)
+}
+
 function receive(ws: ServerWebSocket<Session>, view: DataView) {
   const data = ws.data
   const { id, name, state } = data
   if (Date.now() >= data.rateReset) {
     data.rateReset = Date.now() + 2000
-    data.chats = data.messages = data.logins = 0
+    data.names = data.chats = data.messages = data.logins = 0
   }
   if (++data.messages > 100) throw new Error('Rate limit')
   const type = view.getUint8(0)
@@ -237,17 +287,12 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
     return
   }
   if (type === C_NICKNAME) {
-    data.name = decodeClientChat(view, type)
-    if (state) ws.publish(room, encodeNickname(id, data.name))
+    void checkNickname(ws, decodeClientChat(view, type)).catch(error => rejectSession(ws, error))
     return
   }
   if (type === C_CHAT && name && state) {
     if (++data.chats > 6) return
-    const message = { id, nickname: name, text: decodeClientChat(view, type) }
-    saveChatMessage(room, message)
-    const packet = encodeChatMessage(message)
-    ws.sendBinary(packet)
-    ws.publish(room, packet)
+    queueChat(ws, { id, nickname: name, text: decodeClientChat(view, type) })
     return
   }
   if (type === gesturePacket && state) {
@@ -297,6 +342,17 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
   }
   if (type !== C_MOTION) throw new Error('Unknown packet')
   const packet = decodeClientMotion(view)
+  // Older clients send their first pose together with the nickname.
+  if (!name) {
+    if (data.checkingName && packet.style) data.pendingSpawn = packet
+    return
+  }
+  move(ws, packet)
+}
+
+function move(ws: ServerWebSocket<Session>, packet: MotionPacket) {
+  const data = ws.data
+  const { id, state } = data
   const px = protocolToScene(packet.x), pz = protocolToScene(packet.y)
   // Motion packets round each horizontal component to the nearest centimetre.
   if (
@@ -353,6 +409,11 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
   else ws.publish(room, encodeServerMotion({ ...packet, id }))
 }
 
+function rejectSession(ws: ServerWebSocket<Session>, error: unknown) {
+  console.warn('Rejected session', ws.data.id, String(error))
+  ws.close(1008, 'Invalid packet or rate exceeded')
+}
+
 const server = Bun.serve({
   port: Number(process.env.PORT ?? 3001),
   hostname: process.env.HOST ?? '127.0.0.1',
@@ -365,7 +426,9 @@ const server = Bun.serve({
       if (sessions.size >= 512) return new Response('Full', { status: 503 })
       do nextId = nextId % 65535 + 1
       while (sessions.has(nextId))
-      if (server.upgrade(request, { data: { id: nextId, rateReset: 0, messages: 0, chats: 0, admin: !adminDigest, logins: 0 } })) {
+      if (server.upgrade(request, {
+        data: { id: nextId, rateReset: 0, messages: 0, chats: 0, names: 0, pendingChats: 0, recentChat: [], admin: !adminDigest, logins: 0 }
+      })) {
         sessions.add(nextId)
         return
       }
@@ -408,8 +471,7 @@ const server = Bun.serve({
         if (typeof message === 'string') throw new Error('Binary required')
         receive(ws, new DataView(message.buffer, message.byteOffset, message.byteLength))
       } catch (error) {
-        console.warn('Rejected session', ws.data.id, String(error))
-        ws.close(1008, 'Invalid packet or rate exceeded')
+        rejectSession(ws, error)
       }
     },
     close(ws) {

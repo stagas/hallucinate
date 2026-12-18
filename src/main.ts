@@ -7,7 +7,7 @@ import { doorX, hall } from './berghain.ts'
 import { boundsInFrustum } from './camera-matrix.ts'
 import { readAvatarSettings, resolvePlayerStyle, saveAvatarSettings } from './character-style.ts'
 import { createChatBubbles, nicknameColor } from './chat-bubbles.ts'
-import { chatHistoryMax, type ChatMessage, normalizeChatText, normalizeNickname } from './chat-protocol.ts'
+import { chatHistoryMax, type ChatMessage, nicknameReply, normalizeChatText, normalizeNickname } from './chat-protocol.ts'
 import { breakdanceEmoji, messageEmojis, reactionEmojis, waveEmoji } from './chat-reactions.ts'
 import { createControls } from './controls.ts'
 import { staffForBars, updateStaff } from './crowd-motion.ts'
@@ -101,7 +101,7 @@ export async function start() {
   signal.addEventListener('abort', () => overlay.close())
 
   let dance = saved.danceIndex, lastDance = dance || 1
-  let creating = firstVisit
+  let creating = firstVisit, editedName: string | undefined
   const designer = createAvatarDesigner({
     signal,
     trigger: avatar,
@@ -111,12 +111,13 @@ export async function start() {
     getNickname: () => nickname,
     onOpen() {
       if (creating) return
+      editedName = undefined
       controls.reset()
       showChat(false)
     },
     onNicknameChange(name) {
       if (creating) nickname = name
-      else if (name !== nickname) saveName(name)
+      else editedName = name
     },
     onChange(style) {
       player.style = style
@@ -127,6 +128,8 @@ export async function start() {
       if (creating) return
       renderer.portrait(portrait, player)
       canvas.focus()
+      if (editedName && editedName !== nickname) requestName(editedName)
+      else if (nameStatus.textContent) showChat(true)
     }
   })
   signal.addEventListener('abort', () => designer.close())
@@ -142,10 +145,8 @@ export async function start() {
       await new Promise(requestAnimationFrame)
     }
     if (signal.aborted) return
-    localStorage.setItem('party-confirmed-name', nickname)
     creating = false
   }
-  localStorage.setItem('party-name', nickname)
   const staff = staffForBars()
   const crowd = [...partyDancers(), ...staff]
 
@@ -162,13 +163,13 @@ export async function start() {
   const send = element<HTMLFormElement>('send')
   const join = element<HTMLFormElement>('join-chat')
   const chatName = element<HTMLInputElement>('chat-name')
+  const nameStatus = element('nickname-status')
   // Older profiles saved the automatically generated name on first load.
-  let named = !/^Dancer [0-9]{4}$/.test(nickname) || localStorage.getItem('party-confirmed-name') === nickname
-  function saveName(name: string) {
-    localStorage.setItem('party-name', name)
-    localStorage.setItem('party-confirmed-name', name)
-    nickname = name
-    named = true
+  let confirmed = !!profile || !/^Dancer [0-9]{4}$/.test(nickname) || localStorage.getItem('party-confirmed-name') === nickname
+  let named = confirmed
+  function requestName(name: string) {
+    confirmed = true
+    nameStatus.textContent = ''
     network.rename(name)
   }
   chatName.oninput = () => chatName.setCustomValidity('')
@@ -182,8 +183,7 @@ export async function start() {
       chatName.reportValidity()
       return
     }
-    saveName(name)
-    showChat(true)
+    requestName(name)
   }
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   let chatReveal: Animation | undefined
@@ -239,6 +239,26 @@ export async function start() {
   let lastEmoji: ChatMessage | undefined
   let messageCount = 0
   const network = connect(player, nickname, crowd, !!restored, {
+    nickname(name, result) {
+      if (result === nicknameReply.allowed) {
+        nickname = name
+        named = confirmed
+        localStorage.setItem('party-name', name)
+        if (confirmed) localStorage.setItem('party-confirmed-name', name)
+        nameStatus.textContent = ''
+        if (named && !join.hidden && !chatRoot.inert) showChat(true)
+        return
+      }
+      named = false
+      nameStatus.textContent = result === nicknameReply.flagged
+        ? 'Please pick another nickname.'
+        : 'Could not check your nickname. Try again.'
+      chatName.value = name
+      if (!designer.active) {
+        showChat(true)
+        chatName.select()
+      }
+    },
     admin(reply) {
       admin.receive(reply)
     },

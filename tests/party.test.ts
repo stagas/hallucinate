@@ -14,7 +14,7 @@ import { readBinaryResponse } from '../src/binary-response.ts'
 import { buddha } from '../src/buddha.ts'
 import { characterSoleHeight } from '../src/character-data.ts'
 import { accessories, characterAgeIndex, normalizePlayerStyle, streetLooks, validatePlayerStyle } from '../src/character-style.ts'
-import { C_CHAT, C_NICKNAME, decodeChatMessage, decodeNickname, encodeClientChat, S_CHAT, S_CHAT_HISTORY, S_NICKNAME } from '../src/chat-protocol.ts'
+import { C_CHAT, C_NICKNAME, decodeChatMessage, decodeNickname, encodeClientChat, nicknameReply, S_CHAT, S_CHAT_HISTORY, S_NICKNAME, S_NICKNAME_RESULT } from '../src/chat-protocol.ts'
 import { berghainPlaybackRoute, type ClubPlayback } from '../src/club-playback.ts'
 import { crowdContact, staffForBars } from '../src/crowd-motion.ts'
 import { danceFormat } from '../src/dance-assets.ts'
@@ -50,7 +50,7 @@ const storage = mkdtempSync(join(tmpdir(), 'party-test-'))
 let server: Bun.Subprocess, url: URL
 
 async function start(password = '') {
-  const child = Bun.spawn([process.execPath, '--no-env-file', 'server.ts'], {
+  const child = Bun.spawn([process.execPath, '--no-env-file', '--preload', './tests/mock-moderation.ts', 'server.ts'], {
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PARTY_STORAGE: storage, ADMIN_PASSWORD: password },
     stdout: 'pipe',
     stderr: 'inherit'
@@ -79,7 +79,7 @@ const motion: MotionPacket = {
   jetpackFlight: 'ground'
 }
 
-async function joinRoom(name: string) {
+function connectGuest(name: string) {
   const socket = new WebSocket('ws://' + url.host + '/ws?protocol=' + protocolVersion)
   const inbox: DataView[] = []
   socket.binaryType = 'arraybuffer'
@@ -96,8 +96,13 @@ async function joinRoom(name: string) {
     }
     throw new Error('No packet ' + type + ' for ' + name)
   }
-  const state = decodeRoomState(await take(S_ROOM_STATE))
-  return { socket, state, take, hasBall: () => inbox.some(packet => packet.getUint8(0) === ballPacket) }
+  return { socket, take, inbox, hasBall: () => inbox.some(packet => packet.getUint8(0) === ballPacket) }
+}
+
+async function joinRoom(name: string) {
+  const guest = connectGuest(name)
+  const state = decodeRoomState(await guest.take(S_ROOM_STATE))
+  return { ...guest, state }
 }
 
 async function schedule() {
@@ -294,6 +299,60 @@ test('SQLite retains chat and both independently shuffled sets across restarts',
     expect(found).toBeTrue()
   } finally {
     guest.socket.close()
+  }
+})
+
+test('only approved nicknames can join or replace an existing name', async () => {
+  const peer = await joinRoom('Observer'), guest = connectGuest('Blocked')
+  const reply = async () => (await guest.take(S_NICKNAME_RESULT)).getUint8(1)
+  try {
+    expect(await reply()).toBe(nicknameReply.flagged)
+    expect(guest.inbox.some(packet => packet.getUint8(0) === S_ROOM_STATE)).toBeFalse()
+    guest.socket.send(encodeClientChat(C_NICKNAME, 'Outage'))
+    expect(await reply()).toBe(nicknameReply.unavailable)
+    guest.socket.send(encodeClientChat(C_NICKNAME, 'Allowed'))
+    expect(await reply()).toBe(nicknameReply.allowed)
+    guest.socket.send(encodeClientMotion({ ...motion, style: streetLooks[7].style }))
+    await guest.take(S_ROOM_STATE)
+    expect(decodeNickname(await peer.take(S_NICKNAME)).nickname).toBe('Allowed')
+    guest.socket.send(encodeClientChat(C_NICKNAME, 'Blocked'))
+    expect(await reply()).toBe(nicknameReply.flagged)
+    guest.socket.send(encodeClientChat(C_CHAT, 'Hello'))
+    expect(decodeChatMessage(await peer.take(S_CHAT)).nickname).toBe('Allowed')
+    expect(peer.inbox.some(packet => packet.getUint8(0) === S_NICKNAME)).toBeFalse()
+  } finally {
+    guest.socket.close()
+    peer.socket.close()
+  }
+})
+
+test('chat moderation is ordered, private to the sender on rejection, and excludes rejected history', async () => {
+  const a = await joinRoom('Sender'), b = await joinRoom('Observer')
+  try {
+    const sent = ['Slow', 'One', 'Blocked', 'Two', 'Three', 'Four']
+    for (const text of sent) a.socket.send(encodeClientChat(C_CHAT, text))
+    a.socket.send(encodeClientMotion({ ...motion, moving: true, x: 123 }))
+    await b.take(S_MOTION)
+    expect(b.inbox.some(packet => packet.getUint8(0) === S_CHAT)).toBeFalse()
+    for (const text of sent) expect(decodeChatMessage(await a.take(S_CHAT)).text).toBe(text)
+    // Only the three most recent approved lines plus "Four" match the context rule.
+    const visible = ['Slow', 'One', 'Two', 'Three']
+    for (const text of visible) expect(decodeChatMessage(await b.take(S_CHAT)).text).toBe(text)
+    for (const text of ['Outage', 'Incomplete', 'After']) b.socket.send(encodeClientChat(C_CHAT, text))
+    for (const text of ['Outage', 'Incomplete', 'After']) expect(decodeChatMessage(await b.take(S_CHAT)).text).toBe(text)
+    expect(decodeChatMessage(await a.take(S_CHAT)).text).toBe('After')
+    const late = await joinRoom('Late')
+    try {
+      await late.take(S_NICKNAME_RESULT)
+      b.socket.send(encodeClientChat(C_CHAT, 'End'))
+      expect(decodeChatMessage(await late.take(S_CHAT)).text).toBe('End')
+      const history = late.inbox.filter(packet => packet.getUint8(0) === S_CHAT_HISTORY).map(decodeChatMessage)
+      expect(history.slice(-5).map(message => message.text)).toEqual([...visible, 'After'])
+      expect(history.some(message => ['Blocked', 'Four', 'Outage', 'Incomplete'].includes(message.text))).toBeFalse()
+    } finally { late.socket.close() }
+  } finally {
+    a.socket.close()
+    b.socket.close()
   }
 })
 

@@ -3,6 +3,8 @@ export const S_CHAT = 6
 export const C_NICKNAME = 11
 export const S_NICKNAME = 12
 export const S_CHAT_HISTORY = 13
+export const S_NICKNAME_RESULT = 28
+export const nicknameReply = { allowed: 0, flagged: 1, unavailable: 2 } as const
 
 export const nicknameMaxLength = 32
 export const chatMaxLength = 120

@@ -12,9 +12,11 @@ import {
   decodeChatMessage,
   decodeNickname,
   encodeClientChat,
+  nicknameReply,
   S_CHAT,
   S_CHAT_HISTORY,
-  S_NICKNAME
+  S_NICKNAME,
+  S_NICKNAME_RESULT
 } from './chat-protocol.ts'
 import type { PlaybackSchedule } from './club-playback.ts'
 import { gestureDuration } from './dance-assets.ts'
@@ -58,6 +60,7 @@ type Events = GuestEvents & {
   playback: (schedule: PlaybackSchedule) => void
   rejoin: () => void
   status: (online: number) => void
+  nickname: (name: string, result: number) => void
   message: (message: ChatMessage, history: boolean) => void
   reset: () => void
   leave: (id: number) => void
@@ -78,6 +81,7 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
   let lastNudge = -Infinity, repairCrowd = false
   const encode = createClientMotionEncoder()
   let socket: WebSocket, self = 0, delay = 500, next = 0
+  let approvedName = '', requestedName = ''
   let firstJoin = true
   // The encoder writes into reusable wire buffers. Keep the last transmitted
   // values here too, so both idle checks and motion sends avoid a new object.
@@ -94,7 +98,7 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
   }
 
   function send(stamp: number) {
-    if (socket.readyState !== WebSocket.OPEN || stamp < next) return
+    if (!approvedName || socket.readyState !== WebSocket.OPEN || stamp < next) return
     next = stamp + motionInterval
     if (pending.size) {
       socket.send(encodeNudges(crowd, pending))
@@ -181,17 +185,17 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
     chatTimer = window.setTimeout(flushChat, 420)
   }
 
+  function requestName() {
+    if (!nickname || requestedName || socket.readyState !== WebSocket.OPEN) return
+    requestedName = nickname
+    socket.send(encodeClientChat(C_NICKNAME, nickname))
+  }
+
   function open() {
     if (signal.aborted) return
     socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws?protocol=${protocolVersion}`)
     socket.binaryType = 'arraybuffer'
-    socket.onopen = () => {
-      socket.send(encodeClientChat(C_NICKNAME, nickname))
-      sentStyle = undefined
-      next = 0
-      joinedAt = performance.now()
-      send(joinedAt)
-    }
+    socket.onopen = requestName
     socket.onmessage = event => {
       const view = new DataView(event.data)
       const type = view.getUint8(0)
@@ -253,6 +257,24 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
         case S_SPAWN:
           apply(decodeSpawn(view))
           break
+        case S_NICKNAME_RESULT: {
+          const result = view.getUint8(1), name = requestedName
+          requestedName = ''
+          if (result === nicknameReply.allowed) {
+            const joining = !approvedName
+            approvedName = name
+            if (joining) {
+              // Keep moderation latency out of the server clock estimate.
+              sentStyle = undefined
+              next = 0
+              joinedAt = performance.now()
+              send(joinedAt)
+            }
+          }
+          if (name !== nickname) return requestName()
+          nickname = approvedName
+          return events.nickname(name, result)
+        }
         case S_MOTION:
           return apply(decodeServerMotion(view))
         case S_NICKNAME: {
@@ -293,6 +315,7 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
       beach.reset()
       guests.reset()
       self = 0
+      approvedName = requestedName = ''
       events.admin()
       for (const swing of swings) if (swing.rider) swing.release(swing.rider)
       for (const peer of peers.values()) sprays.remove(peer)
@@ -357,9 +380,8 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
       return true
     },
     rename(value: string) {
-      if (value === nickname) return
       nickname = value
-      if (socket.readyState === WebSocket.OPEN) socket.send(encodeClientChat(C_NICKNAME, nickname))
+      requestName()
     },
     chat(text: string, kind: ChatKind = 'text') {
       if (!self || socket.readyState !== WebSocket.OPEN) return false
@@ -371,7 +393,7 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
         outbox.push({ kind, text })
         if (chatTimer === undefined) flushChat()
       }
-      events.message({ id: self, nickname, text }, false)
+      events.message({ id: self, nickname: approvedName, text }, false)
       return true
     },
     update(stamp: number, dt: number) {
@@ -379,7 +401,7 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
       const motion = beach.update(dt, local.position, local.seated ? 1.15 : characterHeight)
       if (motion) next = 0
       send(stamp)
-      if (motion && socket.readyState === WebSocket.OPEN) socket.send(motion)
+      if (motion && self && socket.readyState === WebSocket.OPEN) socket.send(motion)
       const repair = beach.checks.repair(dt * 60) | (repairCrowd && !pending.size ? crowdBit : 0)
       repairCrowd = false
       if (repair && self && socket.readyState === WebSocket.OPEN) socket.send(new Uint8Array([repairRequest, repair]))

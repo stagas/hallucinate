@@ -95,6 +95,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--acid); outline-
 .chat-header { height: 44px; display: flex; align-items: center }
 #chat-reactions { display: flex; flex: 1; height: 100%; font: 22px/1 system-ui }
 #chat-reactions button { flex: 1 }
+#nickname-status:not(:empty) { padding-left: 14px; color: #fecdd3; line-height: 1.15 }
 #close-chat { margin-left: auto; width: 44px; color: #cbc9d8 }
 #messages {
   max-height: min(231px, 32dvh, max(0px, 100dvh - var(--keyboard, 0px) - 128px));

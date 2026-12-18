@@ -13,7 +13,7 @@ import { crowdPacket } from '../src/world-sync.ts'
 const openAir = process.env.STAGE === 'open-air'
 const store = mkdtempSync(join(tmpdir(), 'party-browser-'))
 const adminPassword = 'party test password'
-const server = Bun.spawn([process.execPath, '--no-env-file', 'server.ts'], {
+const server = Bun.spawn([process.execPath, '--no-env-file', '--preload', './tests/mock-moderation.ts', 'server.ts'], {
   env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PARTY_STORAGE: store, ADMIN_PASSWORD: adminPassword },
   stdout: 'pipe',
   stderr: 'inherit'
@@ -80,7 +80,7 @@ try {
     assert.ok(await setup.getByLabel('Nickname').evaluate(input => document.activeElement === input))
     assert.equal(await page.locator('#avatar-designer').count(), 0)
     await snapshot(page, mobile ? 'setup-phone' : 'setup')
-    const name = mobile ? 'Iris' : 'Alex'
+    const name = mobile ? 'Blocked' : 'Alex'
     await setup.getByLabel('Nickname').fill(name)
     await press(setup.getByRole('radio', { name: mobile ? 'Female' : 'Male', exact: true }))
     await press(setup.getByLabel('Honey'))
@@ -95,6 +95,15 @@ try {
     await snapshot(page, mobile ? 'design-phone' : 'design')
     await press(studio.getByRole('button', { name: 'Enter hallucinate' }))
     await page.waitForSelector('#hud:visible')
+    if (mobile) {
+      await page.getByText('Please pick another nickname.').waitFor()
+      assert.equal(await page.evaluate(() => localStorage.getItem('party-name')), null)
+      await page.locator('#chat-name').fill('Iris')
+      await page.locator('#join-chat button').tap()
+      await page.locator('#message').waitFor()
+      await page.locator('#close-chat').tap()
+      await page.locator('#chat-toggle').waitFor()
+    }
     const profile = await page.evaluate(() => JSON.parse(localStorage.getItem('party-avatar')))
     assert.equal(profile.skinColorIndex, 3)
     assert.equal(profile.bodyIndex, Number(mobile))
@@ -255,6 +264,20 @@ try {
   }
   assert.equal(reconnected, false)
   assert.deepEqual(gestures.map(g => g.kind), ['wave', 'wave', 'breakdance'])
+  await desktop.locator('#message').fill('Blocked')
+  await desktop.locator('#message').press('Enter')
+  await sendChat(desktop, phone, 'Still here')
+  assert.equal(await desktop.locator('#messages li').filter({ hasText: /Alex\s+Blocked/ }).count(), 1)
+  assert.equal(await phone.locator('#messages li').filter({ hasText: 'Blocked' }).count(), 0)
+  await desktop.locator('#avatar').click()
+  await desktop.locator('#avatar-designer').getByLabel('Nickname').fill('Blocked')
+  await desktop.getByText('Done', { exact: true }).click()
+  await desktop.getByText('Please pick another nickname.').waitFor()
+  assert.equal(await desktop.evaluate(() => localStorage.getItem('party-name')), 'Alex')
+  await desktop.locator('#chat-name').fill('Sky')
+  await desktop.locator('#chat-name').press('Enter')
+  await sendChat(desktop, phone, 'New name')
+  assert.match(await phone.locator('#messages li').last().textContent(), /Sky\s+New name/)
   await phone.locator('#close-chat').tap()
   await phone.locator('#chat-toggle').waitFor()
   assert.deepEqual(await phone.locator('#portrait').boundingBox(), phonePortrait)

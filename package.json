@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "concurrently --kill-others -n web,app -c cyan,yellow \"bun run dev:web\" \"bun run dev:app\"",
     "dev:web": "vite",
-    "dev:app": "bash scripts/source.sh && bun --watch server.ts",
+    "dev:app": "bash scripts/source.sh && NODE_ENV=development bun --watch server.ts",
     "build": "tsc && vite build && bash scripts/source.sh",
     "start": "bun server.ts",
     "preview": "bun server.ts",
