@@ -45,6 +45,9 @@ const iconFlights = [
   [-1, 41], [1, 24], [.04, 36], [-.6, 25], [.64, 42]
 ]
 const headGapPx = 10
+const nicknameLineHeight = 16
+const labelGap = 4
+const maxNicknameLift = 2 * (nicknameLineHeight + labelArrowHeight + labelGap)
 const screenInsetPx = 4
 const headOffsets = characterAges.map(age => characterHeight * age.size)
 const nicknameColors = [
@@ -205,6 +208,19 @@ export function createChatBubbles(overlay: WorldOverlay) {
     })
   }
 
+  function drawIcons(bubble: Bubble, stamp: number, left: number, top: number, width: number) {
+    for (let i = 0; i < bubble.particles.length; i++) {
+      const particle = bubble.particles[i]
+      if (stamp < particle.start) continue
+      if (reducedMotion.matches) {
+        const icon = particle.graphic
+        const columns = Math.min(6, bubble.particles.length)
+        const x = left + (i % columns - (columns - 1) / 2) * 32
+        particle.item.show(x - icon.width / 4, top - icon.height / 2 - Math.floor(i / columns) * 32, icon, 1, .5)
+      } else drawIcon(particle, (stamp - particle.start) / (particle.end - particle.start), left, top, width)
+    }
+  }
+
   // Reserve space for active speech before drawing nearby nicknames.
   const labels: { left: number; top: number; right: number; bottom: number }[] = []
   let used = 0
@@ -216,11 +232,16 @@ export function createChatBubbles(overlay: WorldOverlay) {
     stamp: number,
     width: number,
     height: number,
-    keepInView = false
+    keepInView = false,
+    canSeeSpeech?: (player: Avatar) => boolean
   ) {
     if (bubble.message && bubble.expires <= stamp) bubble.message = undefined
     expireParticles(bubble, stamp)
-    const message = nickname === null ? undefined : bubble.message
+    let message = nickname === null ? undefined : bubble.message
+    if (message && canSeeSpeech && !canSeeSpeech(avatar)) {
+      for (const particle of bubble.particles) particle.item.hide()
+      message = undefined
+    }
     if (!message && nickname === '') return hideBubble(bubble)
     const [px, py, pz] = avatar.position
     const age = avatar.style.ageIndex
@@ -242,20 +263,14 @@ export function createChatBubbles(overlay: WorldOverlay) {
       projection.visible = projectLabel(projectionMatrix, x, y, z, width, height, keepInView, projection.point) !== undefined
     }
     if (!projection.visible) return hideBubble(bubble)
-    if (message?.icons) {
-      const { left, top } = projection.point
-      bubble.label.hide()
-      for (let i = 0; i < bubble.particles.length; i++) {
-        const particle = bubble.particles[i]
-        if (stamp < particle.start) continue
-        if (reducedMotion.matches) {
-          const icon = particle.graphic
-          const columns = Math.min(6, bubble.particles.length)
-          const x = left + (i % columns - (columns - 1) / 2) * 32
-          particle.item.show(x - icon.width / 4, top - icon.height / 2 - Math.floor(i / columns) * 32, icon, 1, .5)
-        } else drawIcon(particle, (stamp - particle.start) / (particle.end - particle.start), left, top, width)
+    const { left, top } = projection.point
+    const icons = message?.icons
+    if (icons) {
+      if (!nickname) {
+        bubble.label.hide()
+        return drawIcons(bubble, stamp, left, top, width)
       }
-      return
+      message = undefined
     }
     const size = message ? (width >= 640 ? 20 : 18) : 12
     const maxWidth = message ? Math.min(width * 0.78, 432) : Math.min(width * 0.42, 384)
@@ -265,7 +280,8 @@ export function createChatBubbles(overlay: WorldOverlay) {
       bubble.renderedMessage = message
       bubble.maxWidth = maxWidth
       bubble.size = size
-      const value = message?.nickname ? `${message.nickname}: ${message.text}` : nickname ?? ''
+      const name = nickname || message?.nickname || ''
+      const value = message && name ? `${name}: ${message.text}` : name
       // Re-measure the nickname or caption once its glyphs arrive.
       if (value && !document.fonts.check('400 1rem Iansui', value)) {
         document.fonts.load('400 1rem Iansui', value).then(() => {
@@ -276,22 +292,21 @@ export function createChatBubbles(overlay: WorldOverlay) {
         maxWidth,
         weight: 700,
         size,
-        lineHeight: message ? size * 1.25 : 16,
-        color: nicknameColor(message?.nickname ?? nickname ?? ''),
+        lineHeight: message ? size * 1.25 : nicknameLineHeight,
+        color: nicknameColor(name),
         appearance: message ? 'caption' : 'nickname'
       })
     }
-    const { left, top } = projection.point
     const graphic = bubble.graphic
     const x0 = Math.max(screenInsetPx, Math.min(Math.round(left - graphic.width / 2), width - screenInsetPx - graphic.width))
-    // The arrow extends into the head gap but counts towards label collisions.
     let y0 = Math.max(screenInsetPx, top + labelArrowHeight - graphic.height)
+    // Keep names close to their own heads. When the rows fill up, draw even if they overlap.
+    const minTop = message ? screenInsetPx : Math.max(screenInsetPx, y0 - maxNicknameLift)
     for (let i = 0; i < used; i++) {
       const other = labels[i]
       if (x0 + graphic.width <= other.left || x0 >= other.right || y0 + graphic.height <= other.top || y0 >= other.bottom) continue
-      if (!message) return hideBubble(bubble)
-      const above = other.top - graphic.height - 4
-      if (above < screenInsetPx) break
+      const above = other.top - graphic.height - labelGap
+      if (above < minTop) break
       y0 = above
       i = -1
     }
@@ -302,6 +317,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
     rect.right = x0 + graphic.width
     rect.bottom = y0 + graphic.height
     bubble.label.show(x0, y0, graphic)
+    if (icons) drawIcons(bubble, stamp, left, y0, width)
   }
 
   return {
@@ -338,7 +354,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
       keepSelfInView: boolean,
       players: ReadonlyMap<number, Avatar>,
       nicknames: ReadonlyMap<number, string>,
-      visible?: (player: Avatar) => boolean
+      canSeeSpeech?: (player: Avatar) => boolean
     ) {
       if (!matrix) {
         for (const bubble of bubbles.values()) hideBubble(bubble)
@@ -363,8 +379,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
         if (!bubble || bubble.expires <= stamp) {
           orders.delete(id)
           remove(id)
-        } else if (visible && !visible(actor)) hideBubble(bubble)
-        else updateBubble(bubble, actor, '', stamp, width, height)
+        } else updateBubble(bubble, actor, '', stamp, width, height, false, canSeeSpeech)
       }
       for (const speaking of [true, false]) {
         for (const [id, player] of players) {
@@ -372,11 +387,7 @@ export function createChatBubbles(overlay: WorldOverlay) {
           if (!!(bubble && bubble.expires > stamp) !== speaking) continue
           const nickname = nicknames.get(id) ?? ''
           if (!nickname && !bubble) continue
-          if (visible && !visible(player)) {
-            if (bubble) hideBubble(bubble)
-            continue
-          }
-          updateBubble(bubble ?? bubbleFor(id), player, nickname, stamp, width, height)
+          updateBubble(bubble ?? bubbleFor(id), player, nickname, stamp, width, height, false, canSeeSpeech)
         }
       }
     },

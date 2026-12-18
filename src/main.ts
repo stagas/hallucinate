@@ -549,7 +549,7 @@ export async function start() {
         controls.stallDoors,
         controls.restroom.water
       )
-      bubbles.update(matrix, stamp, w, h, network.self, player, '', true, network.peers, network.names, ({ position: [x, y, z] }) => {
+      bubbles.update(matrix, stamp, w, h, network.self, player, network.self ? nickname : '', true, network.peers, network.names, ({ position: [x, y, z] }) => {
         if (!outside && z < -3 && eye[2] < -3 && indoors(x, z)) return true
         const head: [number, number, number] = [x, y + 1.6, z]
         return sweepBuilding(eye, head, 0) === 1 && controls.hinges.sweepLeaves(eye, head, .01) === 1
