@@ -3,7 +3,8 @@ import { characterSoleHeight } from '../src/character-data.ts'
 import { buildCourtyard } from '../src/courtyard-mesh.ts'
 import { availableSeat, fireLounge, standBesideSeat, yardSeats } from '../src/courtyard.ts'
 import { sweepBuilding } from '../src/entrance-camera.ts'
-import { layout } from '../src/layout.ts'
+import { layout, local, placed, world } from '../src/layout.ts'
+import { nearPhotoWall, wallHalf, wallHeight, wallOffset } from '../src/photo-wall.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import type { Vec3 } from '../src/types.ts'
 import { floorAt, walkable } from '../src/venue.ts'
@@ -60,5 +61,23 @@ test('the fire and sofas share one opaque and one glow batch at each detail leve
     expect(count % 3).toBe(0)
     expect(halos).toBeGreaterThan(0)
     expect(data.subarray(first * 11, (first + count + halos) * 11).every(Number.isFinite)).toBeTrue()
+  }
+})
+
+test('the photo wall leaves a walkable gap behind the couch and stops a player on both sides', () => {
+  const site = placed.fireLounge
+  for (const v of [-wallHalf, 0, wallHalf]) {
+    const [x, z] = world(site, wallOffset, v)
+    expect(floorAt(x, z)).toBeCloseTo(wallHeight)
+    expect(walkable(x, z)).toBeFalse()
+  }
+  for (const side of [-1, 1]) {
+    const [x, z] = world(site, wallOffset + side * 1.5, 0)
+    expect(floorAt(x, z, .19)).toBe(0)
+    const p: Vec3 = [x, characterSoleHeight, z]
+    expect(nearPhotoWall(p)).toBe(side < 0)
+    const motion = createPlayerMotion(p)
+    motion.move(1, -3 * side * site.c, 3 * side * site.s)
+    expect(local(site, p[0], p[2])[0]).toBeCloseTo(wallOffset + side * (.08 + .19), 1)
   }
 })

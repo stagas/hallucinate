@@ -17,6 +17,7 @@ import { createLayoutEditor } from './layout-editor.ts'
 import { clamp, mix, smoothAngle, smoothstep } from './math.ts'
 import { createMobileControls } from './mobile-controls.ts'
 import { danceCenter, openAirPlacement, openAirRange, stageDistanceSq, stageLocal } from './open-air.ts'
+import { framePhotoWall, nearPhotoWall } from './photo-wall.ts'
 import { createPlayerMotion } from './player-motion.ts'
 import { sprayCode } from './protocol.ts'
 import type { SavedView } from './saved-position.ts'
@@ -201,7 +202,19 @@ export function createControls(
     const elapsed = performance.now() * .001 - gesture.startedAt
     network.gesture({ ...gesture, releaseAfter: Math.max(waveLoopStart, elapsed) })
   }
+  let viewingWall = false
+  function leaveWall() {
+    viewingWall = false
+    canvas.parentElement?.removeAttribute('data-gallery')
+  }
   function interact() {
+    if (viewingWall) return leaveWall()
+    if (!player.seated && motion.airTime === undefined && nearPhotoWall(p)) {
+      stopMoving()
+      viewingWall = true
+      canvas.parentElement?.setAttribute('data-gallery', '')
+      return
+    }
     if (motion.airTime === undefined && restroom.interact()) return stopMoving()
     const swing = currentSwing()
     if (player.seated) stand()
@@ -225,6 +238,7 @@ export function createControls(
   }
   function startJumping() {
     if (!enabled()) return
+    leaveWall()
     stand(true)
     motion.jump()
   }
@@ -254,6 +268,7 @@ export function createControls(
     return Math.hypot(a[0] - b[0], a[1] - b[1])
   }
   function zoomBy(factor: number) {
+    if (viewingWall) leaveWall()
     if (fixedShot) return
     cancelSeatView()
     desiredZoom = clamp(desiredZoom * factor, .8, maxZoom)
@@ -261,6 +276,7 @@ export function createControls(
   window.addEventListener('pointerdown', event => {
     if (!enabled() || event.button !== 0 || !isScenePointerTarget(event.target, canvas)) return
     canvas.focus({ preventScroll: true })
+    if (viewingWall) leaveWall()
     press = pointers.size === 0 ? [event.clientX, event.clientY] : undefined
     pressedDrink = press && !editor.active ? pickDrink(eye, rayAt(press), p) : undefined
     setSceneMouseDragging(canvas, !pressedDrink)
@@ -343,6 +359,7 @@ export function createControls(
       movement.reset()
       goal = undefined
     }
+    if (viewingWall && (dx || dz || editor.active || player.gesture?.kind === 'breakdance' || !nearPhotoWall(p))) leaveWall()
     if (dx || dz) goal = undefined
     if (goal) {
       dx = goal[0] - p[0]
@@ -453,6 +470,10 @@ export function createControls(
       }
       if (t >= 1) blend = undefined
     }
+    if (viewingWall) {
+      framePhotoWall(camera, eye, target, canvas)
+      return prompts.leavePhotos
+    }
     // Keep a wide horizontal field of view on portrait screens.
     const framing = fixedShot || couch || lap ? clamp(canvas.width / canvas.height, .5, 1) : 1
     if (firstFrame) focalScale = framing
@@ -476,6 +497,7 @@ export function createControls(
     if (airTime === undefined && swing.near(p)) return swing.rider && !swing.rider.roaming ? prompts.swingOccupied : prompts.swing
     if (seat === buddha.seat.position) return prompts.lap
     if (player.seated) return prompts.stand
+    if (airTime === undefined && nearPhotoWall(p)) return prompts.photos
     if (seat) return prompts.sit
   }
   function activatePrompt() {
@@ -484,6 +506,9 @@ export function createControls(
     canvas.focus({ preventScroll: true })
   }
   return {
+    get editing() { return editor.active },
+    get viewingWall() { return viewingWall },
+    leaveWall,
     update, eye, camera, readView, mobile, reset, breakdance, wave, releaseWave, interact: activatePrompt,
     hinges: motion.hinges, stallDoors: motion.stallDoors, restroom
   }

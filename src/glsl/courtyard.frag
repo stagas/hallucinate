@@ -7,6 +7,7 @@ flat in vec3 tint;
 flat in int kind;
 uniform sampler2D grain;
 uniform sampler2D menu;
+uniform sampler2D cards;
 uniform float menuSize;
 uniform vec3 origin;
 uniform vec2 rotation;
@@ -66,6 +67,15 @@ vec4 flameVolume(vec3 point) {
 #include "./rock.glsl"
 
 void main(){
+  if(kind==27){
+    vec4 printColor=texture(cards,uv);
+    if(printColor.a<.5)discard;
+    vec2 side=eye.xz-origin.xz;
+    bool front=dot(side,vec2(rotation.x,-rotation.y))<p.x;
+    vec3 paper=front ? printColor.rgb : vec3(.79,.73,.60);
+    pixel=vec4(paper*vec3(1.,.96,.89)*(.84+.05*p.y),1.);
+    return;
+  }
   if(kind==23||kind==24){
     float ripple=kind==23 ? sin(uv.y*35.+elapsed*24.+cos(uv.x)) : sin(uv.y*15.+3.*uv.x-elapsed*10.);
     pixel=vec4(mix(vec3(.28,.55,.64),vec3(.84,.98,1.),smoothstep(.22,1.,ripple)),1.);

@@ -39,9 +39,19 @@ Open the URL Vite prints, normally http://localhost:5173. For a phone on the sam
 
 For a production build run `bun run build` then `bun start`. Bun serves the entire app on the same origin. HOST defaults to 127.0.0.1, PORT to 3001 and PARTY_STORAGE to ./storage. The app creates its own SQLite files there. Run one Bun process per party so all guests share one WebSocket room.
 
+## Bonfire photos
+
+Select the camera beside the speaker to capture one frame at full device resolution. Adaptive Economy resumes on the next frame. The photo includes the scene without chat or controls. The video wall uses the current YouTube thumbnail, falling back to the stage sign if unavailable. **Discard** keeps the shot private. **Accept** sends it for a safety check and publishes it if approved.
+
+Walk behind the far bonfire couch and press E or tap **Photos** to frame the wall. Scroll or drag up and down to see older prints. Click or tap a print to enlarge it. Use the arrows or swipe left and right to browse. Escape or × closes the print. **Copy link** shares a public WebP. **Delete** works in the browser that posted it until its site data is cleared. Admins who log in with a configured `ADMIN_PASSWORD` can delete any photo.
+
+The public gallery keeps approved photos and thumbnails indefinitely in `$PARTY_STORAGE/photos` alongside `gallery.sqlite`. Back up this directory and monitor disk usage. Deleting a photo removes both files and disables their links. Other people may have saved copies.
+
+Only joined players receive single-use upload tickets. Players sharing an IP address share a limit of five posts per hour and one upload at a time. The server validates JPEG and WebP uploads (12 MiB, 24 megapixels and 8192 pixels per side at most), re-encodes them and sends the image to OpenAI Moderations. Publishing requires `OPENAI_API_KEY` even in development. If the check is unavailable, the player can retry. Tickets and safety checks cannot prove a browser image came from the game.
+
 ## Nicknames and chat
 
-Set `OPENAI_API_KEY` in the server's project-root `.env` and restart Bun. The packaged `party.service` uses `/srv/party/.env` instead. Keep the key on the server. Production requires it to approve nicknames and chat. For local development, `bun run dev` skips moderation when the key is absent.
+Set `OPENAI_API_KEY` in the server's project-root `.env` and restart Bun. The packaged `party.service` uses `/srv/party/.env` instead. Keep the key on the server. Production requires it to approve nicknames and chat. For local development, `bun run dev` skips text moderation when the key is absent.
 
 The server checks nicknames before players join or rename themselves. It sends each chat message to [OpenAI Moderations](https://developers.openai.com/api/docs/guides/moderation) on its own and with up to three previous approved messages from the same connection. Flagged names prompt another choice. Flagged messages appear only to their sender and never enter shared history.
 
@@ -63,9 +73,10 @@ The server retries temporary rate limits, network errors and service failures up
 | Order at a bar | Click a shelf emoji | Tap a shelf emoji |
 | Global chat | Enter to type or send, Esc to close | Speech bubble and send |
 | Music | Speaker | Speaker |
-| Switch between dusk and night | Moon or sunset beside the speaker | Moon or sunset beside the speaker |
+| Take a photo | Camera beside the speaker | Camera beside the speaker |
+| Switch between dusk and night | Moon or sunset | Moon or sunset |
 
-The icon beside the speaker shows the current mode. The moon means night and the sunset means dusk. Select it to switch modes. Your browser remembers the setting.
+The sky icon shows the current mode. The moon means night and the sunset means dusk. Select it to switch modes. Your browser remembers the setting.
 
 **Pause graphics when away** is on by default in Settings. When the tab loses focus, rendering stops and music keeps playing. Rendering resumes when you return. Press P to pause both graphics and music.
 
@@ -89,6 +100,7 @@ Set `ADMIN_PASSWORD` in the project root `.env` and restart Bun to require a pas
 
 * `bun test` exercises real Bun sockets, protocol validation, chat, movement, appearance updates and SQLite persistence in a temporary directory.
 * `bun run test:browser` builds and launches a temporary production server and installed Google Chrome. It uses a desktop and a touch-emulated phone. The default run blocks the external YouTube script so it can also test the failure path.
+* After `bun run build`, run `bun scripts/photo-check.mjs` to test capture, publishing and the photo wall on desktop and a touch-emulated phone. The check uses temporary storage, a simulated video player, a test thumbnail and mocked moderation.
 * `bun run bench` adds two 360-frame samples on a single 1366×768 desktop after the second client leaves. Use `STAGE=open-air` to run the browser checks or benchmark at the outdoor stage. The outdoor benchmark also measures a 4.2-second run through the crowd while jumping and firing bubbles and foam. It reports frames over 25 ms and outgoing crowd nudge packets. Set GUESTS=24 to simulate 24 dancing WebSocket guests and LIVE_MUSIC=1 to allow YouTube requests. The output includes whether the video wall was visible at the end of each sample. Set SHOTS to an existing directory for screenshots.
 
 Use `?fps` to see frame rate and internal resolution. Adaptive Economy is enabled by default and saved in this browser. Turn it off in Settings for full device resolution. When enabled it caps the framebuffer at about 1.05 million pixels, reduces resolution under sustained load down to 65% of that starting scale, and recovers when there is headroom. `?fps&native` starts at full resolution for comparisons. The renderer uses full-detail avatars at every distance, instanced body parts and indexed crowd meshes shared between dance samples. Closed doors let the renderer skip drawing the indoor crowd and beams when the camera is outside. The windows use the same fixture data and song clock, even beyond earshot.

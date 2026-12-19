@@ -7,6 +7,7 @@ flat in vec3 light;
 flat in int kind;
 uniform sampler2D title;
 uniform bool playing;
+uniform float posterHeight;
 uniform float time;
 uniform bool steady;
 uniform vec3 screen;
@@ -17,7 +18,7 @@ out vec4 pixel;
 void main() {
   if (kind == 1) {
     vec2 uv = vec2(.5 + p.x / (screen.x * 2.), (screen.z - p.y) / (screen.z - screen.y));
-    pixel = playing ? vec4(0.) : marquee(uv, 16. / 9., steady ? 0. : time);
+    pixel = playing ? vec4(0.) : posterHeight > 0. ? texture(title, vec2(uv.x, .5 + (uv.y - .5) * posterHeight)) : marquee(uv, 16. / 9., steady ? 0. : time);
     return;
   }
   if (kind == 7) {

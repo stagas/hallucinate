@@ -33,6 +33,7 @@ import hairFragment from './glsl/studio-hair.frag'
 import { backdropVertex, marquee } from './marquee.ts'
 import { buildOpenAirStage } from './open-air-mesh.ts'
 import { openAirPlacement, openAirScreen, stageFrame } from './open-air.ts'
+import { createPhotoGallery } from './photo-gallery.ts'
 import { createSprayRenderer } from './spray-render.ts'
 import type { Sprays } from './sprays.ts'
 import { createTree, treeUniforms } from './tree.ts'
@@ -91,7 +92,19 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
     return texture
   }
   const menu = menuTexture(false)
-  const courtyard = createCourtyard(gl, menuTexture(true), effects.texture, signal)
+  const gallery = createPhotoGallery(signal)
+  const courtyard = createCourtyard(gl, menuTexture(true), effects.texture, signal, gallery)
+  const poster = gl.createTexture()
+  function screenTexture(shader: typeof room, thumbnail?: HTMLImageElement) {
+    gl.activeTexture(gl.TEXTURE0)
+    // Smaller YouTube posters are letterboxed in a 4:3 image.
+    gl.uniform1f(shader.uniform('posterHeight'), thumbnail ? Math.min(1, thumbnail.naturalWidth * 9 / (thumbnail.naturalHeight * 16)) : 0)
+    gl.bindTexture(gl.TEXTURE_2D, thumbnail ? poster : title)
+    if (thumbnail) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, thumbnail)
+      gl.generateMipmap(gl.TEXTURE_2D)
+    }
+  }
   const fireLamp = new Float32Array(3)
   const roomArray = gl.createVertexArray()
   setupVertexArray({ gl, array: roomArray, buffer: gl.createBuffer(), data: interior, stride: 44, usage: gl.STATIC_DRAW })
@@ -215,6 +228,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   return {
     meshes,
     dances,
+    gallery,
     setNight(enabled: boolean) {
       night = enabled
       // All outdoor shaders share the default uniform block binding. Change it only on a toggle.
@@ -258,7 +272,9 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       sprays: Sprays,
       dt: number,
       stallDoors: ReturnType<typeof createStallDoors>,
-      water: WaterRuns
+      water: WaterRuns,
+      viewingWall: boolean,
+      photo?: { outdoor: boolean; thumbnail?: HTMLImageElement }
     ) {
       const { viewProjection: matrix, frustum } = camera
       if (lightsLayout !== preview) placeLights()
@@ -311,8 +327,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
         stage.use(matrix, stageTime, eye)
         gl.uniform1i(stage.uniform('steady'), Number(reduced))
         gl.uniform1i(stage.uniform('playing'), Number(playing === 'openAir'))
-        gl.activeTexture(gl.TEXTURE0)
-        gl.bindTexture(gl.TEXTURE_2D, title)
+        screenTexture(stage, photo?.outdoor ? photo.thumbnail : undefined)
         gl.bindVertexArray(stageArray)
         if (passes.stage) gl.drawArrays(gl.TRIANGLES, 0, mesh.opaque)
       }
@@ -328,7 +343,8 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       }
       if (turns && passes.doors) doors(matrix, turns, eye, night ? 1 : .63, !showRoom)
       // Let opaque dancers occlude the more expensive mirror reflections.
-      if (passes.bodies || passes.hair) {
+      // Keep dancers in the narrow gap between the couch and the display out of the focused view.
+      if (!viewingWall && (passes.bodies || passes.hair)) {
         people(matrix, eye, player, visible, time, songTime, reduced, false, undefined, outside || throughDoor, stageTime, sprays, frustum)
       }
       // The current pose supplies both tips, including the first frame of a tap.
@@ -351,8 +367,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
         gl.uniform1i(room.uniform('playing'), Number(playing === 'club'))
         gl.activeTexture(gl.TEXTURE1)
         gl.bindTexture(gl.TEXTURE_2D, menu)
-        gl.activeTexture(gl.TEXTURE0)
-        gl.bindTexture(gl.TEXTURE_2D, title)
+        screenTexture(room, photo?.outdoor ? undefined : photo?.thumbnail)
         gl.bindVertexArray(roomArray)
         gl.drawArrays(gl.TRIANGLES, 0, interior.length / 11)
       }

@@ -1,5 +1,5 @@
 import { createPlayer, spawnOnRock, updateDog } from './actors.ts'
-import { type AdminReply, decodePlayback, encodeAdminLogin, encodeNextVideo, S_ADMIN, S_PLAYBACK } from './admin-protocol.ts'
+import { type AdminReply, adminReply, decodeAdminText, decodePlayback, encodeAdminLogin, encodeNextVideo, S_ADMIN, S_PLAYBACK } from './admin-protocol.ts'
 import { ballPacket } from './beach-balls.ts'
 import { onBuddhaLap } from './buddha.ts'
 import { characterHeight } from './character-data.ts'
@@ -26,6 +26,7 @@ import { decodeGuests, guestPacket } from './guest-trips.ts'
 import { createLocalBalls } from './local-balls.ts'
 import { deepWater } from './island.ts'
 import { mix, smoothAngle } from './math.ts'
+import { C_PHOTO_TICKET, type PhotoChange, S_PHOTO_CHANGE, S_PHOTO_TICKET } from './photo-protocol.ts'
 import { type PeerJump, receiveJump, updatePeerHeight } from './peer-jump.ts'
 import {
   angleToProtocol,
@@ -57,6 +58,7 @@ import { fixtures, stallAt } from './washroom.ts'
 import { ballRepair, createSharedCrowd, crowdBit, crowdHash, crowdPacket, crowdSnapshot, encodeNudges, repairRequest, worldCheck } from './world-sync.ts'
 
 type Events = GuestEvents & {
+  photo: (change: PhotoChange) => void
   admin: (reply?: AdminReply) => void
   playback: (schedule: PlaybackSchedule) => void
   rejoin: () => void
@@ -77,6 +79,8 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
   const guests = createGuestMotion(visibleCrowd, crowd, shared, local, peers, swings, events)
   const beach = createLocalBalls(shared.world)
   const sprays = createSprays()
+  let photoAdmin = false
+  let ticketReply: ((key?: string) => void) | undefined
   let localSpray = 0
   const pending = new Set<number>()
   let lastNudge = -Infinity, repairCrowd = false
@@ -219,7 +223,15 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
         case ballRepair:
         case ballPacket:
           return beach.receive(view)
+        case S_PHOTO_TICKET:
+          ticketReply?.(decodeAdminText(view))
+          return
+        case S_PHOTO_CHANGE:
+          return events.photo(JSON.parse(decodeAdminText(view)))
         case S_ADMIN:
+          if (view.getUint8(1) === adminReply.ready || view.getUint8(1) === adminReply.denied) {
+            photoAdmin = view.byteLength > 2 && !!view.getUint8(2)
+          }
           return events.admin(view.getUint8(1) as AdminReply)
         case S_PLAYBACK:
           return events.playback(decodePlayback(view))
@@ -310,6 +322,8 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
       events.status(peers.size + 1)
     }
     socket.onclose = () => {
+      photoAdmin = false
+      ticketReply?.()
       clearTimeout(chatTimer)
       chatTimer = undefined
       outbox.length = 0
@@ -373,6 +387,22 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
     },
     get self() {
       return self
+    },
+    get photoAdmin() {
+      return photoAdmin
+    },
+    photoTicket() {
+      return new Promise<string>((resolve, reject) => {
+        if (!self || socket.readyState !== WebSocket.OPEN || ticketReply) return reject(new Error('Join Party to publish photos.'))
+        const timeout = setTimeout(() => ticketReply?.(), 8000)
+        ticketReply = value => {
+          clearTimeout(timeout)
+          ticketReply = undefined
+          if (value) resolve(value)
+          else reject(new Error('Connection lost. Please retry.'))
+        }
+        socket.send(new Uint8Array([C_PHOTO_TICKET]))
+      })
     },
     login(password: string) {
       if (!self || socket.readyState !== WebSocket.OPEN) return false

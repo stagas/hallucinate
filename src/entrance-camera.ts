@@ -3,7 +3,8 @@ import { createDoorwayCamera } from './camera-doorway.ts'
 import { cameraBetween, cameraRadius, type CameraSweep } from './camera-flight.ts'
 import { roofHeight, wallDepth } from './club-facade.ts'
 import { kiosk, kioskWalls } from './courtyard.ts'
-import type { Frame } from './layout.ts'
+import { type Frame, placed } from './layout.ts'
+import { wallHalf, wallHeight, wallOffset } from './photo-wall.ts'
 import { terrainReach } from './island.ts'
 import { rock } from './rock.ts'
 import { stageBoxes, stageFrame, stageScreenBox } from './open-air.ts'
@@ -16,6 +17,7 @@ import { roundProps, sweepProp } from './yard-obstacles.ts'
 
 const half = hall.width / 2, jamb = hall.doorWidth / 2
 const side = half + wallDepth, back = -hall.depth - wallDepth
+const gallery: [Vec3, Vec3][] = [[[wallOffset - .08, 0, -wallHalf], [wallOffset + .08, wallHeight, wallHalf]]]
 const walls: [Vec3, Vec3][] = [
   [[-side, 0, 0], [doorX - jamb, hall.height, wallDepth]],
   [[doorX + jamb, 0, 0], [side, hall.height, wallDepth]],
@@ -73,6 +75,9 @@ export function sweepBuilding(from: Vec3, to: Vec3, radius: number) {
 // screen solid and prevent the eye from entering the club from outdoors.
 function outdoorOrbit(from: Vec3, to: Vec3, radius: number) {
   let clear = sweepStage(screenWalls, from, to, radius)
+  toLocal(placed.fireLounge, from, localFrom)
+  toLocal(placed.fireLounge, to, localTo)
+  clear = Math.min(clear, sweepWalls(gallery, localFrom, localTo, radius))
   if (Math.abs(to[0]) < side + radius && to[2] > back - radius && to[2] < wallDepth + radius && to[1] < roofHeight + radius) {
     clear = Math.min(clear, sweepWalls(walls, from, to, radius))
   }

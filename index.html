@@ -23,6 +23,12 @@
       <div class="location"><span id="online">Connecting…</span></div>
       <output id="fps" hidden></output>
       <div id="audio"></div>
+      <button class="tool" id="camera" type="button" aria-label="Take a photo" title="Take a photo">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4.5 6.5h2.7L9 3.8h6l1.8 2.7h2.7A2.5 2.5 0 0 1 22 9v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2.5 2.5 0 0 1 2.5-2.5Z"/>
+          <circle cx="12" cy="13" r="4.1"/><path d="M18.5 9.5h.1"/>
+        </svg>
+      </button>
       <button class="tool" id="night" type="button" aria-label="Night mode" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <g class="moon">
@@ -115,6 +121,21 @@
       </div>
     </div>
   </div>
+  <dialog id="photo-dialog" aria-label="Photo preview">
+    <div id="photo-stage"></div>
+    <button class="tool" id="photo-close" aria-label="Close photo">×</button>
+    <button class="tool" id="photo-back" aria-label="Previous photo"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="tool" id="photo-forward" aria-label="Next photo"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    <footer>
+      <p role="status" id="photo-status"></p>
+      <div>
+        <button id="photo-discard">Discard</button>
+        <button id="photo-accept">Accept</button>
+        <button id="photo-link">Copy link</button>
+        <button id="photo-remove">Delete</button>
+      </div>
+    </footer>
+  </dialog>
   <dialog id="pause" aria-label="Paused" class="guide-panel m-auto p-6 text-center">
     <h2 class="mb-4 text-xl font-bold">Paused</h2>
     <button class="rounded-lg bg-guide-gold px-6 py-2 font-bold text-black">Resume</button>
@@ -152,6 +173,7 @@
       <dt>Blow bubbles</dt><dd>Hold C</dd>
       <dt>Throw foam</dt><dd>Hold V</dd>
       <dt>Next dance / sit / swing</dt><dd>E · ×</dd>
+      <dt>Photo wall</dt><dd>Behind the bonfire couches</dd>
       <dt>Avatar</dt><dd>Portrait</dd>
       <dt>Pause / resume</dt><dd>P</dd>
       <dt>Chat</dt><dd>Enter</dd>

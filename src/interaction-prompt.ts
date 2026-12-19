@@ -9,6 +9,8 @@ function status(label: string) {
 }
 
 export const prompts = {
+  photos: action('Photos'),
+  leavePhotos: action('Back'),
   sit: action('Sit down'),
   stand: action('Stand up'),
   lap: action('Sit on lap'),

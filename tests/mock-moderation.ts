@@ -7,6 +7,13 @@ globalThis.fetch = Object.assign(async (url: string | Request | URL, init?: Requ
   const { model, input } = JSON.parse(String(init?.body)) as { model: string; input: string[] }
   if (init?.method !== 'POST' || new Headers(init.headers).get('authorization') !== 'Bearer test-key'
     || model !== 'omni-moderation-latest' || !Array.isArray(input)) throw new Error('Invalid moderation request')
+  if (typeof input[0] === 'object') {
+    const [image] = input as unknown as [{ type: string; image_url: { url: string } }]
+    if (image.type !== 'image_url' || !image.image_url.url.startsWith('data:image/webp;base64,')) throw new Error('Bad image')
+    const { width } = await new Bun.Image(Buffer.from(image.image_url.url.split(',')[1], 'base64')).metadata()
+    if (width === 802) return new Response(null, { status: 401 })
+    return Response.json({ results: [{ flagged: width === 801 }] })
+  }
   const text = input[0]
   const attempt = (attempts.get(text) ?? 0) + 1
   attempts.set(text, attempt)

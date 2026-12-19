@@ -1,3 +1,4 @@
+import type { PhotoGallery } from './photo-gallery.ts'
 import { passes } from './render-passes.ts'
 import { boundsInFrustum, type CameraMatrix } from './camera-matrix.ts'
 import type { buildCourtyard } from './courtyard-mesh.ts'
@@ -12,7 +13,7 @@ import type { createStallDoors } from './washroom-doors.ts'
 import { createProgram, programUniformLocation } from './webgl.ts'
 import { local, placed, preview, world } from './layout.ts'
 
-export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTexture | null, grain: WebGLTexture | null, signal: AbortSignal) {
+export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTexture | null, grain: WebGLTexture | null, signal: AbortSignal, gallery: PhotoGallery) {
   const worker = new Worker(new URL('./courtyard-worker.ts', import.meta.url), { type: 'module' })
   const loading = new Promise<ReturnType<typeof buildCourtyard>>((resolve, reject) => {
     worker.onmessage = e => resolve(e.data)
@@ -35,6 +36,14 @@ export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTex
   gl.activeTexture(gl.TEXTURE0)
   gl.uniform1i(u('rockNoise'), 2)
   signal.addEventListener('abort', () => gl.deleteTexture(rockNoise), { once: true })
+  const cards = gl.createTexture()
+  gl.activeTexture(gl.TEXTURE3)
+  gl.bindTexture(gl.TEXTURE_2D, cards)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  gl.uniform1i(u('cards'), 3)
+  gl.activeTexture(gl.TEXTURE0)
+  signal.addEventListener('abort', () => gl.deleteTexture(cards), { once: true })
   gl.uniform1i(u('menu'), 1)
   gl.uniform1f(u('menuSize'), menuSize)
   const { data, batches, waterFirst } = await loading
@@ -76,6 +85,8 @@ export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTex
     gl.uniform1i(u('steady'), Number(steady))
     gl.uniform1f(u('time'), time)
     gl.uniform3fv(u('fireLamp'), fireLamp)
+    gl.activeTexture(gl.TEXTURE3)
+    gl.bindTexture(gl.TEXTURE_2D, cards)
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, menu)
     gl.activeTexture(gl.TEXTURE0)
@@ -94,6 +105,15 @@ export async function createCourtyard(gl: WebGL2RenderingContext, menu: WebGLTex
       if (batch.detail === 'washroom') gl.uniform3fv(stallState, doors.state())
       if (passes.yardHalos && batch.halos) visible.push(batch)
       if (!passes.yard) continue
+      if (batch.id === 'fireLounge' && distanceSq < 55 ** 2) {
+        const surface = gallery.paint()
+        if (surface) {
+          gl.activeTexture(gl.TEXTURE3)
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, surface)
+          gl.generateMipmap(gl.TEXTURE_2D)
+          gl.activeTexture(gl.TEXTURE0)
+        }
+      }
       gl.uniform2fv(rotation, batch.rotation)
       gl.uniform3fv(origin, batch.center)
       gl.drawArrays(gl.TRIANGLES, first, count)

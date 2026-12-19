@@ -1,4 +1,5 @@
 import { placed, type Site } from './layout.ts'
+import { buildPhotoWall } from './photo-wall.ts'
 import { buildBonfire } from './bonfire-mesh.ts'
 import {
   counterZ,
@@ -381,8 +382,10 @@ export function buildCourtyard() {
   function loungeBatch(lounge: Lounge, detail?: Detail) {
     const b = builder()
     const { x, y, z, style, color, turns, sofaRadius } = lounge
-    if (lounge === fireLounge) buildBonfire(b, detail === 'far')
-    else {
+    if (lounge === fireLounge) {
+      buildBonfire(b, detail === 'far')
+      buildPhotoWall(b, detail === 'far')
+    } else {
       b.quad([-rugHalf, .017, -rugHalf], [-rugHalf, .017, rugHalf], [rugHalf, .017, rugHalf], [rugHalf, .017, -rugHalf], color, rug)
       coffeeTable(b)
     }
@@ -395,7 +398,7 @@ export function buildCourtyard() {
         b.mesh.push([u * c + (v - sofaRadius) * s, h, (v - sofaRadius) * c - u * s, r, g, blue, glow, kind, u, h, 0])
       }
     }
-    batch(lounge.id, b, [x, y, z], rugHalf * Math.SQRT2, detail)
+    batch(lounge.id, b, [x, y, z], lounge === fireLounge ? 8 : rugHalf * Math.SQRT2, detail)
   }
   for (const lounge of seatingGroups) {
     if (lounge === fireLounge) {

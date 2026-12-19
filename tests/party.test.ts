@@ -21,6 +21,7 @@ import { danceFormat } from '../src/dance-assets.ts'
 import { createDancerBatch, createDancerClip, type DancerBatch } from '../src/dancer-batch.ts'
 import { decodeDoorPush, doorPacket, encodeDoorPush } from '../src/door-protocol.ts'
 import { islandZ, limitToIsland, seaLevel, swimLimit, wadingDepth } from '../src/island.ts'
+import { C_PHOTO_TICKET, type Photo, photoUrl, S_PHOTO_CHANGE, S_PHOTO_TICKET } from '../src/photo-protocol.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import {
   decodeGesture,
@@ -870,5 +871,96 @@ test('cubicle doors, exclusive seating and water starts reach other guests', asy
   } finally {
     a.socket.close()
     b.socket.close()
+  }
+})
+
+test('photos require a live ticket and moderation, persist and can only be removed by owner or authenticated admin', async () => {
+  const guest = await joinRoom('Photographer'), peer = await joinRoom('Visitor')
+  const owner = 'a'.repeat(64), other = 'b'.repeat(64)
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const image = (width: number) => new Bun.Image(pixel).resize(width, 450).webp().bytes()
+  const full = await image(800)
+  const endpoint = () => new URL('/api/photos', url)
+  async function ticket(client: typeof guest) {
+    client.socket.send(new Uint8Array([C_PHOTO_TICKET]))
+    return new TextDecoder().decode(new Uint8Array((await client.take(S_PHOTO_TICKET)).buffer, 1))
+  }
+  function publish(value: string, key = owner, body = full) {
+    return fetch(endpoint(), {
+      method: 'POST', headers: { 'content-type': 'image/webp', 'x-photo-ticket': value, 'x-photo-key': key }, body: new Uint8Array(body)
+    })
+  }
+  function remove(id: string, key: string, value = '') {
+    return fetch(new URL(photoUrl(id), url), { method: 'DELETE', headers: { 'x-photo-key': key, 'x-photo-ticket': value } })
+  }
+  const list = async () => (await fetch(endpoint())).json()
+  async function change() {
+    return JSON.parse(new TextDecoder().decode(new Uint8Array((await peer.take(S_PHOTO_CHANGE)).buffer, 1)))
+  }
+  expect((await publish('invalid')).status).toBe(403)
+  expect((await publish(await ticket(guest), 'short key')).status).toBe(403)
+  const ticketForPeer = await ticket(peer)
+  expect((await fetch(endpoint(), {
+    method: 'POST', headers: { 'x-photo-ticket': ticketForPeer, 'x-photo-key': other, 'content-type': 'image/jpeg' }, body: new Uint8Array(full)
+  })).status).toBe(415)
+  expect((await fetch(endpoint(), {
+    method: 'POST', headers: { 'x-photo-ticket': await ticket(guest), 'x-photo-key': owner, origin: 'https://other.invalid' }, body: new Uint8Array(full)
+  })).status).toBe(403)
+  const disconnected = await joinRoom('Gone')
+  const expired = await ticket(disconnected)
+  disconnected.socket.close()
+  await guest.take(S_LEAVE)
+  expect((await publish(expired)).status).toBe(403)
+  expect((await publish(await ticket(guest), owner, full.slice(0, 32))).status).toBe(415)
+  expect((await publish(await ticket(guest), owner, await image(8193))).status).toBe(415)
+  expect((await publish(await ticket(guest), owner, await image(801))).status).toBe(422)
+  expect((await publish(await ticket(guest), owner, await image(802))).status).toBe(503)
+  expect(await list()).toEqual([])
+  const stale = await ticket(guest)
+  const nonce = await ticket(guest)
+  expect((await publish(stale)).status).toBe(403)
+  const saved = await publish(nonce)
+  expect(saved.ok).toBeTrue()
+  const photo = await saved.json() as Photo
+  expect(await change()).toEqual({ added: photo })
+  expect((await publish(nonce, other)).status).toBe(403)
+  expect(await (await publish(await ticket(guest))).json()).toEqual(photo)
+  expect(await list()).toEqual([{ id: photo.id, sequence: 1 }])
+  for (const thumbnail of [false, true]) {
+    const response = await fetch(new URL(photoUrl(photo.id, thumbnail), url))
+    expect(response.headers.get('cache-control')).toBe('no-cache')
+    expect(await new Bun.Image(await response.bytes()).metadata()).toEqual({
+      width: thumbnail ? 480 : 800, height: thumbnail ? 270 : 450, format: 'webp'
+    })
+  }
+  expect((await remove(photo.id, other, await ticket(peer))).status).toBe(403)
+  expect((await remove(photo.id, owner)).status).toBe(204)
+  expect(await change()).toEqual({ removed: photo.id })
+  for (const thumb of [false, true]) expect((await fetch(new URL(photoUrl(photo.id, thumb), url))).status).toBe(404)
+  const remaining = await (await publish(await ticket(guest), other)).json() as Photo
+  guest.socket.close()
+  peer.socket.close()
+  await stop()
+  await start('photos password')
+  const admin = await joinRoom('Photo admin')
+  try {
+    expect(await list()).toEqual([remaining])
+    expect((await fetch(new URL(photoUrl(remaining.id), url))).status).toBe(200)
+    await admin.take(S_ADMIN)
+    admin.socket.send(encodeAdminLogin('photos password'))
+    expect((await admin.take(S_ADMIN)).getUint8(2)).toBe(1)
+    expect((await remove(remaining.id, '', await ticket(admin))).status).toBe(204)
+    expect(await list()).toEqual([])
+    for (let i = 0; i < 5; i++) expect((await publish(await ticket(admin), String(i).repeat(64))).ok).toBeTrue()
+    const page = await list() as Photo[]
+    expect(page).toHaveLength(5)
+    expect(await (await fetch(new URL('/api/photos?before=' + page[2].sequence, url))).json()).toEqual(page.slice(3))
+    const another = await joinRoom('Returning')
+    expect((await publish(await ticket(another))).status).toBe(429)
+    another.socket.close()
+  } finally {
+    admin.socket.close()
+    await stop()
+    await start()
   }
 })

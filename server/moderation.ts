@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 const apiKey = process.env.OPENAI_API_KEY?.trim()
 const offlineDev = !apiKey && process.env.NODE_ENV === 'development'
-if (!apiKey) console.warn('[hallucinate] OPENAI_API_KEY is unset.', offlineDev ? 'Moderation disabled for development.' : 'Cannot approve nicknames or chat.')
+if (!apiKey) console.warn('[hallucinate] OPENAI_API_KEY is unset.', offlineDev ? 'Text moderation disabled for development. Photos cannot be published.' : 'Cannot approve nicknames, chat or photos.')
 
 const maxAttempts = 4
 const maxCheckMs = 20_000
@@ -45,6 +45,16 @@ export async function moderate(text: string, history: string[] = [], signal?: Ab
   if (!apiKey) return offlineDev ? 'allowed' : 'unavailable'
   // Classify the new text on its own as well as in context, in one request.
   const input = history.length ? [text, [...history, text].join('\n')] : [text]
+  return check(input, signal)
+}
+
+export function moderatePhoto(image: Uint8Array, signal: AbortSignal) {
+  if (!apiKey) return 'unavailable'
+  const url = 'data:image/webp;base64,' + Buffer.from(image).toString('base64')
+  return check([{ type: 'image_url', image_url: { url } }], signal)
+}
+
+async function check(input: unknown[], signal?: AbortSignal) {
   const body = JSON.stringify({ model: 'omni-moderation-latest', input })
   const deadline = Date.now() + maxCheckMs
   let reason = 'Timeout'

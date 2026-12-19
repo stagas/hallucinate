@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./mobile-controls.css";
+@import "./photos.css";
 @theme {
   --color-guide-gold: #d3ff46;
   --color-guide-edge: #d3ff46;

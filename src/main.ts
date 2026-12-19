@@ -16,6 +16,7 @@ import { sweepBuilding } from './entrance-camera.ts'
 import { createInteractionPrompt } from './interaction-prompt.ts'
 import { connect } from './multiplayer.ts'
 import { openAirScreen, stageLocal } from './open-air.ts'
+import { createPhotoMode } from './photo-mode.ts'
 import { chooseProfile } from './profile-setup.ts'
 import { profileAvatarKey } from './profile-storage.ts'
 import { adaptiveEconomy, graphicsPaused, pauseAwayKey, pauseWhenAway, reduceFlashing, renderRatio, saveEconomy } from './render-quality.ts'
@@ -65,6 +66,7 @@ export async function start() {
   const hud = element('hud'), online = element('online')
   const settings = element<HTMLDialogElement>('settings')
   const adminDialog = element<HTMLDialogElement>('admin')
+  const photoDialog = element<HTMLDialogElement>('photo-dialog')
   const pause = element<HTMLDialogElement>('pause')
   const pauseAway = element<HTMLInputElement>('pause-away')
   pauseAway.checked = pauseWhenAway()
@@ -267,7 +269,11 @@ export async function start() {
       admin.receive(reply)
     },
     playback: video.receive,
-    rejoin: video.refresh,
+    photo: renderer.gallery.change,
+    rejoin() {
+      renderer.gallery.reset()
+      video.refresh()
+    },
     pushDoor(index, angle) {
       if (index < 2) controls.hinges.receivePush(index, angle, player.position)
       else controls.stallDoors.receive(index - 2, angle)
@@ -375,6 +381,8 @@ export async function start() {
   element('next').onclick = next
   element('previous').onclick = () => select(dance <= 1 ? danceCount : dance - 1)
   danceButton.onclick = () => select(dance ? 0 : lastDance)
+  const sceneEnabled = () => !pause.open && !settings.open && !adminDialog.open && !photoDialog.open && !designer.active
+    && document.activeElement !== message && document.activeElement !== chatName
   const controls = createControls(
     canvas,
     player,
@@ -392,11 +400,12 @@ export async function start() {
     },
     element('player-controls'),
     element('destination-controls'),
-    () => !pause.open && !settings.open && !adminDialog.open && !designer.active && document.activeElement !== message && document.activeElement !== chatName,
+    sceneEnabled,
     next,
     signal,
     restored?.view
   )
+  const photos = createPhotoMode(canvas, controls, renderer.gallery, network, sceneEnabled, signal)
   const updatePrompt = createInteractionPrompt(element<HTMLButtonElement>('prompt'), controls.interact)
   const savePosition = trackPosition(player, signal, controls.readView)
   renderer.portrait(portrait, player)
@@ -446,7 +455,7 @@ export async function start() {
     resume()
   }
   window.addEventListener('keydown', event => {
-    if (settings.open || designer.active || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+    if (photoDialog.open || settings.open || designer.active || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
     const backtick = event.key === '`' || event.code === 'Backquote' && !event.shiftKey
     if (adminDialog.open) {
       if (backtick && !(event.target instanceof HTMLInputElement)) {
@@ -455,7 +464,10 @@ export async function start() {
       }
       return
     }
-    if (event.key === 'Escape' && !pause.open) showChat(false)
+    if (event.key === 'Escape' && !pause.open) {
+      if (panel.hidden && controls.viewingWall) controls.leaveWall()
+      showChat(false)
+    }
     if (event.target === message || event.target === chatName) return
     if (event.code === 'KeyP') {
       event.preventDefault()
@@ -525,7 +537,8 @@ export async function start() {
     }
     frames++
     const w = innerWidth, h = innerHeight
-    const ratio = renderRatio(economy.checked, designer.active ? 1 : scale)
+    const capturing = photos.queued && !designer.active
+    const ratio = renderRatio(economy.checked && !capturing, designer.active ? 1 : scale)
     resizeCanvas(ratio)
     staffTime += dt
     updateStaff(staff, staffTime)
@@ -560,7 +573,7 @@ export async function start() {
         stamp * .001,
         video.danceTime(stamp),
         video.danceTime(stamp, true),
-        playing ? openAir ? 'openAir' : 'club' : undefined,
+        playing && !capturing ? openAir ? 'openAir' : 'club' : undefined,
         reduced.checked,
         entranceInView ? controls.hinges.turns() : undefined,
         outside,
@@ -570,8 +583,15 @@ export async function start() {
         network.sprays,
         dt,
         controls.stallDoors,
-        controls.restroom.water
+        controls.restroom.water,
+        controls.viewingWall,
+        capturing ? video.photo() : undefined
       )
+      // Snapshot before the browser discards the drawing buffer. The next frame restores economy.
+      if (capturing) {
+        photos.capture()
+        sampled = frames = 0
+      }
       bubbles.update(matrix, stamp, w, h, network.self, player, network.self ? nickname : '', true, network.peers, network.names, ({ position: [x, y, z] }) => {
         if (!outside && z < -3 && eye[2] < -3 && indoors(x, z)) return true
         const head: [number, number, number] = [x, y + 1.6, z]

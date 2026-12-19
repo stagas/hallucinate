@@ -1,6 +1,7 @@
 import { buddha, onBuddhaLap } from './buddha.ts'
 import { local, orientedBox, placed, type Site, world } from './layout.ts'
 import type { Player, Point, Vec3 } from './types.ts'
+import { wallHalf, wallHeight, wallOffset } from './photo-wall.ts'
 import { bonfire, nearProp } from './yard-obstacles.ts'
 
 // Furniture is authored from the back wall. Rotate the whole pavilion about its centre.
@@ -87,6 +88,10 @@ function furnish(group: Lounge) {
     furniture.push({ x, z, c, s, w, d, top: y + height, corners })
   }
   if (group !== fireLounge) piece(x, z, turns[0], 1.34, .83, .42)
+  else {
+    const [wx, wz] = world(placed.fireLounge, wallOffset, 0)
+    piece(wx, wz, turns[0], .16, 2 * wallHalf + .15, wallHeight)
+  }
   for (const turn of turns) {
     const s = Math.sin(turn), c = Math.cos(turn)
     const cx = x - s * sofaRadius, cz = z - c * sofaRadius
@@ -117,10 +122,14 @@ export const fireLounge: Lounge = {
 export const seatingGroups = [...lounges, fireLounge]
 for (const group of seatingGroups) furnish(group)
 
+export function loungeReach(group: Lounge) {
+  return group === fireLounge ? 8 : group.sofaRadius + 1.5
+}
+
 export function loungeFloorAt(x: number, z: number, radius: number) {
   let top = (x - bonfire.x) ** 2 + (z - bonfire.z) ** 2 < (bonfire.paving + radius) ** 2 ? bonfire.step : 0
   for (const group of seatingGroups) {
-    const reach = group.sofaRadius + 1.5 + radius
+    const reach = loungeReach(group) + radius
     if (Math.abs(x - group.x) > reach || Math.abs(z - group.z) > reach) continue
     for (const b of group.furniture) {
       const dx = x - b.x, dz = z - b.z

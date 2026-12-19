@@ -8,6 +8,7 @@ uniform sampler2D title;
 uniform sampler2D menu;
 uniform float menuSize;
 uniform bool playing;
+uniform float posterHeight;
 uniform vec3 eye;
 uniform vec3 screen;
 uniform float time;
@@ -38,7 +39,7 @@ void main() {
     // scene depth for avatars, smoke and lights in front of it.
     if (playing) { pixel = vec4(0.); return; }
     vec2 uv = vec2(p.x / (screen.x * 2.) + .5, (screen.z - p.y) / (screen.z - screen.y));
-    pixel = marquee(uv, 16. / 9., steady ? 0. : time);
+    pixel = posterHeight > 0. ? texture(title, vec2(uv.x, .5 + (uv.y - .5) * posterHeight)) : marquee(uv, 16. / 9., steady ? 0. : time);
     return;
   }
   float faced = .42 + .36 * abs(n.y) + .29 * abs(n.x);

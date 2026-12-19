@@ -1,6 +1,6 @@
 import { doorX, hall } from './berghain.ts'
 import { characterHeight, characterSoleHeight } from './character-data.ts'
-import { seatingGroups } from './courtyard.ts'
+import { loungeReach, seatingGroups } from './courtyard.ts'
 import { stageBoxes, stageDistanceSq } from './open-air.ts'
 import { rock, rockEdges, rockLip } from './rock.ts'
 import { type CollisionEdge, slideCircle } from './slide-circle.ts'
@@ -72,7 +72,7 @@ export function collideRoom(
     } else add(solid.x, solid.z, solid.w, solid.d, propRadius)
   }
   if (!indoors(ox, oz)) for (const group of seatingGroups) {
-    const reach = group.sofaRadius + 1.5 + propRadius
+    const reach = loungeReach(group) + propRadius
     if (group.x < left - reach || group.x > right + reach || group.z < back - reach || group.z > front + reach) continue
     for (const { top, corners } of group.furniture) {
       if (top <= from[1] - characterSoleHeight + step) continue

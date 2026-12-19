@@ -10,6 +10,8 @@ import { ballRepair, checkInterval, createSharedCrowd, crowdBit, crowdPacket, en
 import { stepBeachBalls } from './src/ball-physics.ts'
 import { berghainPlaybackResponse, nextVideo } from './server/berghain-playback.ts'
 import { chatHistory, saveChatMessage } from './server/chat-history.ts'
+import { openPhotos, photoAddress } from './server/photos.ts'
+import { C_PHOTO_TICKET, maxPhotoBytes, photoPacket, S_PHOTO_CHANGE, S_PHOTO_TICKET } from './src/photo-protocol.ts'
 import { moderate } from './server/moderation.ts'
 import { adminReply, C_ADMIN_LOGIN, C_NEXT_VIDEO, decodeAdminText, encodePlayback, S_ADMIN } from './src/admin-protocol.ts'
 import { ballInterval, ballPacket, encodeBalls, readBalls } from './src/beach-balls.ts'
@@ -59,6 +61,7 @@ type Session = {
   pendingChats: number
   recentChat: string[]
   moderation: AbortController
+  address: string
   admin: boolean
   logins: number
   lastRepair?: number
@@ -249,6 +252,11 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
     return
   }
   if (type === C_HEARTBEAT && view.byteLength === 1) return
+  if (type === C_PHOTO_TICKET && state && view.byteLength === 1) {
+    const ticket = photos.issue(data.address, data.moderation.signal, !!adminDigest && data.admin)
+    ws.sendBinary(photoPacket(S_PHOTO_TICKET, ticket))
+    return
+  }
   if (type === C_ADMIN_LOGIN && state) {
     if (++data.logins > 4) {
       ws.sendBinary(new Uint8Array([S_ADMIN, adminReply.limited]))
@@ -256,7 +264,7 @@ function receive(ws: ServerWebSocket<Session>, view: DataView) {
     }
     const bytes = new Uint8Array(view.buffer, view.byteOffset + 1, view.byteLength - 1)
     data.admin = !adminDigest || timingSafeEqual(adminDigest, createHash('sha256').update(bytes).digest())
-    ws.sendBinary(new Uint8Array([S_ADMIN, data.admin ? adminReply.ready : adminReply.denied]))
+    ws.sendBinary(new Uint8Array([S_ADMIN, data.admin ? adminReply.ready : adminReply.denied, Number(!!adminDigest && data.admin)]))
     return
   }
   if (type === C_NEXT_VIDEO && state) {
@@ -415,11 +423,25 @@ function rejectSession(ws: ServerWebSocket<Session>, error: unknown) {
   ws.close(1008, 'Invalid packet or rate exceeded')
 }
 
+const photos = openPhotos(change => {
+  server.publish(room, photoPacket(S_PHOTO_CHANGE, JSON.stringify(change)))
+})
+
 const server = Bun.serve({
+  maxRequestBodySize: maxPhotoBytes,
   port: Number(process.env.PORT ?? 3001),
   hostname: process.env.HOST ?? '127.0.0.1',
   fetch(request, server) {
     const url = new URL(request.url)
+    const address = () => photoAddress(request, server.requestIP(request)?.address ?? 'unknown')
+    if (url.pathname === '/api/photos' || url.pathname.startsWith('/api/photos/')) {
+      // Allow time for the image safety check, including the bounded upstream retries.
+      if (request.method === 'POST') server.timeout(request, 30)
+      return photos.handle(request, url, address()).catch(error => {
+        console.error('[hallucinate] Photo storage failed', error)
+        return new Response(null, { status: 503 })
+      })
+    }
     if (url.pathname === '/ws') {
       const origin = request.headers.get('origin')
       if (origin && URL.parse(origin)?.host !== request.headers.get('host')) return new Response('Wrong origin', { status: 403 })
@@ -429,7 +451,7 @@ const server = Bun.serve({
       while (sessions.has(nextId))
       if (server.upgrade(request, {
         data: {
-          id: nextId, rateReset: 0, messages: 0, chats: 0, names: 0, pendingChats: 0, recentChat: [],
+          address: address(), id: nextId, rateReset: 0, messages: 0, chats: 0, names: 0, pendingChats: 0, recentChat: [],
           moderation: new AbortController(), admin: !adminDigest, logins: 0
         }
       })) {

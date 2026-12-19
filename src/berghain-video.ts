@@ -251,6 +251,28 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     let boundary: ReturnType<typeof setTimeout> | undefined
     let schedule: StagePlayback | undefined
     const active = () => !suspended && outdoor === openAir
+    let posterId = '', thumbnail: HTMLImageElement | undefined
+    function preparePoster(id: string) {
+      if (id === posterId) return
+      posterId = id
+      thumbnail = undefined
+      if (!id) return
+      const sizes = ['maxresdefault', 'sddefault', 'hqdefault']
+      const image = new Image()
+      image.crossOrigin = 'anonymous'
+      image.onload = () => {
+        if (id !== posterId) return
+        if (image.naturalWidth <= 120) return next()
+        thumbnail = image
+      }
+      image.onerror = next
+      function next() {
+        if (id === posterId && sizes.length && !lifetime.aborted) {
+          image.src = 'https://i.ytimg.com/vi/' + encodeURIComponent(id) + '/' + sizes.shift() + '.jpg'
+        }
+      }
+      next()
+    }
     const scheduledTrack = () => trackAt(performance.now() + offset, schedule)
 
     const text = () => {
@@ -294,10 +316,12 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       if (suspended || unavailable || (!entered && !active())) return
       const scheduled = scheduledTrack()
       if (!ready || !player) {
+        preparePoster(scheduled?.track.id ?? '')
         if (scheduled && !loading) load()
         return
       }
       if (!scheduled) {
+        preparePoster('')
         if (loaded) {
           silence()
           player.pauseVideo()
@@ -331,6 +355,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       }
       paused = false
       loaded = key
+      preparePoster(track.id)
       playing = false
       if (retry) blocked = false
       if (!blocked) inputRetry = retry === 'sound'
@@ -486,6 +511,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
     }
 
     return {
+      photo: () => ({ outdoor, thumbnail }),
       schedule(data?: StagePlayback) {
         if (schedule && (schedule.startedAt !== data?.startedAt || schedule.current.id !== data.current.id)) {
           rejectedEmbeds.clear()
@@ -583,6 +609,7 @@ export function createClubVideo(canvas: HTMLCanvasElement, lifetime: AbortSignal
       if (!schedule && data) offset = data.serverTime - performance.now()
       applySchedule(data)
     },
+    photo: () => current.photo(),
     currentVideo() {
       return trackAt(performance.now() + offset, openAir ? schedule?.openAir : schedule)?.track.id
     },
