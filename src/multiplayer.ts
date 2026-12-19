@@ -26,6 +26,7 @@ import { decodeGuests, guestPacket } from './guest-trips.ts'
 import { createLocalBalls } from './local-balls.ts'
 import { deepWater } from './island.ts'
 import { mix, smoothAngle } from './math.ts'
+import { type PeerJump, receiveJump, updatePeerHeight } from './peer-jump.ts'
 import {
   angleToProtocol,
   createClientMotionEncoder,
@@ -65,7 +66,7 @@ type Events = GuestEvents & {
   reset: () => void
   leave: (id: number) => void
 }
-type Peer = Player & { goal: Vec3; heading: number; moving: boolean; jump?: number }
+type Peer = Player & { goal: Vec3; heading: number; moving: boolean; jump?: PeerJump }
 const motionInterval = 1000 / 15
 
 export function connect(local: Player, nickname: string, visibleCrowd: Player[], restored: boolean, events: Events, signal: AbortSignal) {
@@ -98,7 +99,10 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
   }
 
   function send(stamp: number) {
-    if (!approvedName || socket.readyState !== WebSocket.OPEN || stamp < next) return
+    if (!approvedName || socket.readyState !== WebSocket.OPEN) return
+    const jumpTime = local.mode === 'jump' ? local.modeTime : undefined
+    // Send takeoff and landing on the first frame, even between motion ticks.
+    if (stamp < next && (packet.jumpTime === undefined) === (jumpTime === undefined)) return
     next = stamp + motionInterval
     if (pending.size) {
       socket.send(encodeNudges(crowd, pending))
@@ -113,7 +117,6 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
     const x = sceneToProtocol(px), y = sceneToProtocol(pz), height = sceneToProtocol(py)
     const angle = angleToProtocol(local.turn)
     const moving = local.mode === 'run' || local.mode === 'walk' || local.mode === 'swimMove'
-    const jumpTime = local.mode === 'jump' ? local.modeTime : undefined
     const seatedPose = local.seated ? local.seatPose : undefined
     if (
       sentStyle === local.style && packet.x === x && packet.y === y && packet.height === height
@@ -153,7 +156,9 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
     peer.goal[2] = z
     peer.heading = heading
     peer.moving = packet.moving
-    peer.jump = packet.jumpTime
+    // Plant the feet on confirmed landing instead of easing down in the standing pose.
+    if (peer.jump && packet.jumpTime === undefined) peer.position[1] = y
+    peer.jump = receiveJump(peer.jump, packet.jumpTime, y)
     const site = packet.seatedPose === 'swing' ? nearestSwing(x, z) : undefined
     for (const ride of swings) if (ride.site !== site) ride.release(peer)
     if (site) swings.find(ride => ride.site === site)!.receive(peer, x, y, z)
@@ -416,16 +421,15 @@ export function connect(local: Player, nickname: string, visibleCrowd: Player[],
         const { position: p, goal, moving } = actor
         const dx = (goal[0] - p[0]) * blend, dz = (goal[2] - p[2]) * blend
         p[0] += dx
-        p[1] = mix(p[1], goal[1], blend)
         p[2] += dz
         actor.distance = (actor.distance ?? 0) + Math.hypot(dx, dz)
         actor.turn = smoothAngle(actor.turn, actor.heading, 23, dt)
-        const swimming = actor.jump === undefined && deepWater(p[0], p[2])
+        actor.modeTime = updatePeerHeight(actor, stamp * .001, blend)
+        const swimming = actor.modeTime === undefined && deepWater(p[0], p[2])
         actor.motionBlend = swimming ? 0 : mix(actor.motionBlend, Number(moving), blend)
-        actor.mode = actor.jump !== undefined ? 'jump'
+        actor.mode = actor.modeTime !== undefined ? 'jump'
           : swimming ? (moving ? 'swimMove' : 'swimStand')
           : moving ? 'run' : 'stand'
-        actor.modeTime = actor.jump
         updateDog(actor)
       }
     }

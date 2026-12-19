@@ -16,6 +16,10 @@ const stepHeight = .2
 const radius = .19
 type Flight = { kind: 'jump'; takeoff: number; elapsed: number } | { kind: 'fall'; speed: number }
 
+export function playerFloor(x: number, z: number) {
+  return floorAt(x, z, radius) + characterSoleHeight
+}
+
 export function createPlayerMotion(
   position: Vec3,
   contact?: ReturnType<typeof crowdContact>,
@@ -57,7 +61,7 @@ export function createPlayerMotion(
     const point = collideRoom(position, x, z, step, radius, people, doors)
     if (!walkable(...point)) return
     if (position[1] + height() > headroom(...point)) return
-    const floor = floorAt(...point, radius) + characterSoleHeight
+    const floor = playerFloor(...point)
     if (floor > position[1] + step) return
     const progress = (point[0] - position[0]) * dirX + (point[1] - position[2]) * dirZ
     return { point, floor, progress }
@@ -106,7 +110,7 @@ export function createPlayerMotion(
   }
 
   function descend(height: number) {
-    const floor = floorAt(position[0], position[2], radius) + characterSoleHeight
+    const floor = playerFloor(position[0], position[2])
     if (height <= floor + 1e-6) {
       position[1] = floor
       flight = undefined
