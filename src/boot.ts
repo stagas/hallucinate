@@ -1,7 +1,7 @@
 import './style.css'
 import fragment from './glsl/loading.frag'
 import { backdropVertex, marquee } from './marquee.ts'
-import { adaptiveEconomy, reduceFlashing, renderRatio } from './render-quality.ts'
+import { adaptiveEconomy, graphicsPaused, pauseWhenAway, reduceFlashing, renderRatio } from './render-quality.ts'
 import { createProgram } from './webgl.ts'
 
 // Bypass cached responses at the old worker URL while Club clients migrate.
@@ -31,8 +31,11 @@ function showMarquee() {
   marquee(gl)
   const economy = adaptiveEconomy()
   const steady = reduceFlashing()
+  const pauseAway = pauseWhenAway()
   function draw(stamp: number) {
     if (!gl || loading.hidden) return
+    frame = requestAnimationFrame(draw)
+    if (graphicsPaused(pauseAway)) return
     const scale = renderRatio(economy)
     const w = Math.max(1, Math.round(innerWidth * scale)), h = Math.max(1, Math.round(innerHeight * scale))
     if (canvas.width !== w || canvas.height !== h) {
@@ -43,7 +46,6 @@ function showMarquee() {
     gl.uniform1f(aspect, w / h)
     gl.uniform1f(time, steady ? 0 : stamp * .001)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    frame = requestAnimationFrame(draw)
   }
   let frame = 0
   draw(performance.now())

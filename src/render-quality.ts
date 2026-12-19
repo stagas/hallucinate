@@ -1,4 +1,13 @@
 const key = 'party-adaptive-economy'
+export const pauseAwayKey = 'party-pause-away'
+
+export function pauseWhenAway() {
+  return localStorage.getItem(pauseAwayKey) !== 'false'
+}
+
+export function graphicsPaused(enabled: boolean) {
+  return enabled && (document.hidden || !document.hasFocus())
+}
 
 export function reduceFlashing() {
   const saved = localStorage.getItem('party-reduced')

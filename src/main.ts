@@ -18,7 +18,7 @@ import { connect } from './multiplayer.ts'
 import { openAirScreen, stageLocal } from './open-air.ts'
 import { chooseProfile } from './profile-setup.ts'
 import { profileAvatarKey } from './profile-storage.ts'
-import { adaptiveEconomy, reduceFlashing, renderRatio, saveEconomy } from './render-quality.ts'
+import { adaptiveEconomy, graphicsPaused, pauseAwayKey, pauseWhenAway, reduceFlashing, renderRatio, saveEconomy } from './render-quality.ts'
 import { createRenderer } from './render.ts'
 import { restorePosition, trackPosition } from './saved-position.ts'
 import { indoors, screen } from './venue.ts'
@@ -66,6 +66,8 @@ export async function start() {
   const settings = element<HTMLDialogElement>('settings')
   const adminDialog = element<HTMLDialogElement>('admin')
   const pause = element<HTMLDialogElement>('pause')
+  const pauseAway = element<HTMLInputElement>('pause-away')
+  pauseAway.checked = pauseWhenAway()
   const night = element<HTMLButtonElement>('night')
   function setNight(enabled: boolean) {
     renderer.setNight(enabled)
@@ -140,8 +142,10 @@ export async function start() {
     loading.hidden = true
     const economy = adaptiveEconomy()
     while (designer.active && !signal.aborted) {
-      resizeCanvas(renderRatio(economy))
-      renderer.design(designer, performance.now() * .001)
+      if (!graphicsPaused(pauseAway.checked)) {
+        resizeCanvas(renderRatio(economy))
+        renderer.design(designer, performance.now() * .001)
+      }
       await new Promise(requestAnimationFrame)
     }
     if (signal.aborted) return
@@ -406,15 +410,34 @@ export async function start() {
   const full = element('fullscreen')
   full.hidden = !document.fullscreenEnabled
   full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
-  let animation = 0
+  let animation: number | undefined
+  function syncGraphics() {
+    if (pause.open || graphicsPaused(pauseAway.checked)) {
+      if (animation !== undefined) cancelAnimationFrame(animation)
+      animation = undefined
+      if (!pause.open) video.hide()
+    } else if (animation === undefined) {
+      last = performance.now()
+      sampled = frames = smoothFrames = 0
+      animation = requestAnimationFrame(frame)
+    }
+  }
+  pauseAway.onchange = () => {
+    localStorage.setItem(pauseAwayKey, String(pauseAway.checked))
+    syncGraphics()
+  }
+  window.addEventListener('blur', syncGraphics, { signal })
+  window.addEventListener('focus', syncGraphics, { signal })
+  document.addEventListener('visibilitychange', () => {
+    sampled = frames = 0
+    syncGraphics()
+  }, { signal })
   function resume() {
     if (!pause.open) return
     pause.close()
     video.setPaused(false)
     controls.restroom.pause(false)
-    last = performance.now()
-    sampled = frames = smoothFrames = 0
-    animation = requestAnimationFrame(frame)
+    syncGraphics()
     canvas.focus()
   }
   pause.querySelector('button')!.onclick = resume
@@ -438,10 +461,10 @@ export async function start() {
       event.preventDefault()
       if (pause.open) return resume()
       controls.reset()
-      cancelAnimationFrame(animation)
       video.setPaused(true)
       controls.restroom.pause(true)
       pause.showModal()
+      syncGraphics()
       return
     }
     if (pause.open) return
@@ -568,11 +591,9 @@ export async function start() {
     animation = requestAnimationFrame(frame)
   }
   frame(performance.now())
+  syncGraphics()
   loading.hidden = true
   hud.hidden = false
   video.enter(element('audio'))
   canvas.focus()
-  document.addEventListener('visibilitychange', () => {
-    sampled = frames = 0
-  })
 }

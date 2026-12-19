@@ -50,12 +50,13 @@ try {
   const errors = []
   const gestures = []
   async function enter(mobile) {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 768 },
       isMobile: mobile,
       hasTouch: mobile,
       deviceScaleFactor: mobile ? 2 : 1
     })
+    const page = await context.newPage()
     page.setDefaultTimeout(12000)
     page.on('pageerror', error => {
       console.error(error)
@@ -156,6 +157,9 @@ try {
   assert.equal(await phone.evaluate(() => localStorage.getItem('party-night')), 'true')
   assert.equal(await desktop.getByLabel('Night mode').getAttribute('aria-pressed'), 'false')
   await phone.locator('#help').tap()
+  const pauseAway = phone.getByLabel('Pause graphics when away')
+  assert.ok(await pauseAway.isChecked())
+  await pauseAway.tap()
   const economy = phone.getByLabel('Adaptive Economy')
   assert.ok(await economy.isChecked())
   await economy.tap()
@@ -288,6 +292,7 @@ try {
   await snapshot(phone, 'landscape')
   await phone.reload({ waitUntil: 'domcontentloaded' })
   await phone.waitForSelector('#hud:visible')
+  assert.equal(await pauseAway.isChecked(), false)
   assert.equal(await night.getAttribute('aria-pressed'), 'true')
   await night.tap()
   assert.equal(await night.getAttribute('title'), 'Switch to night')
@@ -297,14 +302,32 @@ try {
   await desktop.getByText('1 online').waitFor()
   await desktop.keyboard.press('Escape')
   await desktop.locator('#chat-toggle').waitFor()
+  // Headless Chrome still delivers animation frames to an unfocused tab.
+  const session = await desktop.context().newCDPSession(desktop)
+  await session.send('Emulation.setFocusEmulationEnabled', { enabled: false })
+  const other = await desktop.context().newPage()
+  await other.bringToFront()
+  await desktop.waitForFunction(() => !document.hasFocus())
+  await desktop.setViewportSize({ width: 1200, height: 768 })
+  await desktop.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await desktop.locator('#scene').evaluate(canvas => canvas.width), 1366)
+  await desktop.bringToFront()
+  await desktop.waitForFunction(() => document.querySelector('#scene').width === 1200)
   await desktop.keyboard.press('p')
   await desktop.locator('#pause:visible').waitFor()
+  await other.bringToFront()
+  await desktop.setViewportSize({ width: 1366, height: 768 })
+  await other.close()
+  await desktop.bringToFront()
+  await session.detach()
   const frozen = await desktop.locator('#fps').textContent()
   await desktop.keyboard.press('w')
   await desktop.waitForTimeout(300)
   assert.equal(await desktop.locator('#fps').textContent(), frozen)
+  assert.equal(await desktop.locator('#scene').evaluate(canvas => canvas.width), 1200)
   await desktop.keyboard.press('p')
   await desktop.locator('#pause').waitFor({ state: 'hidden' })
+  await desktop.waitForFunction(() => document.querySelector('#scene').width === 1366)
   await desktop.keyboard.press('a')
   assert.ok(await desktop.locator('#avatar-designer').isHidden())
   await desktop.keyboard.press('Enter')
