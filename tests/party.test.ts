@@ -88,8 +88,9 @@ function connectGuest(name: string) {
     socket.send(encodeClientChat(C_NICKNAME, name))
     socket.send(encodeClientMotion({ ...motion, style: streetLooks[7].style }))
   }
-  async function take(type: number) {
-    for (let i = 0; i < 250; i++) {
+  async function take(type: number, timeout = 1000) {
+    const deadline = Date.now() + timeout
+    while (Date.now() < deadline) {
       const index = inbox.findIndex(packet => packet.getUint8(0) === type)
       if (index >= 0) return inbox.splice(index, 1)[0]
       await Bun.sleep(4)
@@ -353,6 +354,28 @@ test('chat moderation is ordered, private to the sender on rejection, and exclud
   } finally {
     a.socket.close()
     b.socket.close()
+  }
+})
+
+test('moderation retries nicknames and chat in order, without duplicate or unapproved delivery', async () => {
+  const peer = await joinRoom('Observer')
+  const start = Date.now()
+  const guest = await joinRoom('RetryGuest')
+  try {
+    expect(Date.now() - start).toBeGreaterThanOrEqual(100)
+    expect(decodeNickname(await peer.take(S_NICKNAME)).nickname).toBe('RetryGuest')
+    const sent = ['RetryChat', 'RetryBlocked', 'Exhausted', 'Quota', 'Unauthorized', 'Delivered']
+    for (const text of sent) guest.socket.send(encodeClientChat(C_CHAT, text))
+    for (const text of sent) expect(decodeChatMessage(await guest.take(S_CHAT, 3000)).text).toBe(text)
+    for (const text of ['RetryChat', 'Delivered']) expect(decodeChatMessage(await peer.take(S_CHAT)).text).toBe(text)
+    const db = new Database(join(storage, 'chat/history.sqlite'), { readonly: true })
+    try {
+      expect(db.query("SELECT text FROM messages WHERE nickname = 'RetryGuest' ORDER BY sequence").all())
+        .toEqual([{ text: 'RetryChat' }, { text: 'Delivered' }])
+    } finally { db.close() }
+  } finally {
+    guest.socket.close()
+    peer.socket.close()
   }
 })
 

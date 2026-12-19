@@ -58,6 +58,7 @@ type Session = {
   chatQueue?: Promise<void>
   pendingChats: number
   recentChat: string[]
+  moderation: AbortController
   admin: boolean
   logins: number
   lastRepair?: number
@@ -154,7 +155,7 @@ async function checkNickname(ws: ServerWebSocket<Session>, name: string) {
     return
   }
   data.checkingName = true
-  const result = await moderate(name)
+  const result = await moderate(name, [], data.moderation.signal)
   data.checkingName = false
   if (ws.readyState !== WebSocket.OPEN) return
   ws.sendBinary(new Uint8Array([S_NICKNAME_RESULT, nicknameReply[result]]))
@@ -177,7 +178,7 @@ function queueChat(ws: ServerWebSocket<Session>, message: ChatMessage) {
   data.pendingChats++
   data.chatQueue = (data.chatQueue ?? Promise.resolve()).then(async () => {
     if (ws.readyState !== WebSocket.OPEN) return
-    const result = await moderate(message.text, data.recentChat)
+    const result = await moderate(message.text, data.recentChat, data.moderation.signal)
     if (ws.readyState !== WebSocket.OPEN) return
     const packet = encodeChatMessage(message)
     ws.sendBinary(packet)
@@ -427,7 +428,10 @@ const server = Bun.serve({
       do nextId = nextId % 65535 + 1
       while (sessions.has(nextId))
       if (server.upgrade(request, {
-        data: { id: nextId, rateReset: 0, messages: 0, chats: 0, names: 0, pendingChats: 0, recentChat: [], admin: !adminDigest, logins: 0 }
+        data: {
+          id: nextId, rateReset: 0, messages: 0, chats: 0, names: 0, pendingChats: 0, recentChat: [],
+          moderation: new AbortController(), admin: !adminDigest, logins: 0
+        }
       })) {
         sessions.add(nextId)
         return
@@ -475,6 +479,7 @@ const server = Bun.serve({
       }
     },
     close(ws) {
+      ws.data.moderation.abort()
       releaseSeat(ws.data.id)
       sessions.delete(ws.data.id)
       if (members.delete(ws.data.id)) {

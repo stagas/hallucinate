@@ -43,7 +43,9 @@ For a production build run `bun run build` then `bun start`. Bun serves the enti
 
 Set `OPENAI_API_KEY` in the server's project-root `.env` and restart Bun. The packaged `party.service` uses `/srv/party/.env` instead. Keep the key on the server. Production requires it to approve nicknames and chat. For local development, `bun run dev` skips moderation when the key is absent.
 
-The server checks nicknames before players join or rename themselves. It sends each chat message to [OpenAI Moderations](https://developers.openai.com/api/docs/guides/moderation) on its own and with up to three previous approved messages from the same connection. Flagged names prompt another choice. Flagged messages appear only to their sender and never enter shared history. If the check fails, chat stays private and players can retry their nickname.
+The server checks nicknames before players join or rename themselves. It sends each chat message to [OpenAI Moderations](https://developers.openai.com/api/docs/guides/moderation) on its own and with up to three previous approved messages from the same connection. Flagged names prompt another choice. Flagged messages appear only to their sender and never enter shared history.
+
+The server retries temporary rate limits, network errors and service failures up to three times within 20 seconds. It respects OpenAI's requested wait time. If the check still fails, chat stays private and players can retry their nickname.
 
 ## Controls
 
