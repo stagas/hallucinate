@@ -80,8 +80,10 @@ const motion: MotionPacket = {
   jetpackFlight: 'ground'
 }
 
-function connectGuest(name: string) {
-  const socket = new WebSocket('ws://' + url.host + '/ws?protocol=' + protocolVersion)
+// lib.dom's WebSocket constructor omits Bun's options for simulating a reverse proxy.
+const BunSocket = WebSocket as new (url: string, options?: Bun.WebSocketOptions) => WebSocket
+function connectGuest(name: string, headers?: Record<string, string>) {
+  const socket = new BunSocket('ws://' + url.host + '/ws?protocol=' + protocolVersion, { headers })
   const inbox: DataView[] = []
   socket.binaryType = 'arraybuffer'
   socket.onmessage = event => inbox.push(new DataView(event.data))
@@ -871,6 +873,31 @@ test('cubicle doors, exclusive seating and water starts reach other guests', asy
   } finally {
     a.socket.close()
     b.socket.close()
+  }
+})
+
+test('photo tickets follow the same visitor across different Cloudflare edges behind Caddy', async () => {
+  const visitor = '192.0.2.10'
+  const headers = (edge: string, client = visitor) => ({ 'x-forwarded-for': edge, 'cf-connecting-ip': client })
+  const guest = connectGuest('Gallery', headers('172.64.10.1'))
+  try {
+    await guest.take(S_ROOM_STATE)
+    guest.socket.send(new Uint8Array([C_PHOTO_TICKET]))
+    const ticket = new TextDecoder().decode(new Uint8Array((await guest.take(S_PHOTO_TICKET)).buffer, 1))
+    function upload(edge: string, client?: string) {
+      return fetch(new URL('/api/photos', url), {
+        method: 'POST',
+        headers: { ...headers(edge, client), 'x-photo-ticket': ticket, 'x-photo-key': 'a'.repeat(64), 'content-type': 'image/webp' },
+        body: new Uint8Array([0])
+      })
+    }
+    expect((await upload('172.64.10.1', '192.0.2.11')).status).toBe(403)
+    expect((await upload('172.64.10.1, 203.0.113.1')).status).toBe(403)
+    // The matching client gets through ticket validation to image decoding.
+    expect((await upload('2606:4700::1234')).status).toBe(415)
+    expect((await upload('2606:4700::1234')).status).toBe(403)
+  } finally {
+    guest.socket.close()
   }
 })
 
