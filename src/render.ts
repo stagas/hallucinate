@@ -1,4 +1,3 @@
-import { passes } from './render-passes.ts'
 import type { createAvatarDesigner } from './avatar-designer.ts'
 import { avatarBackdropFragment, avatarThumbnailScene, createAvatarStudio, fitAvatarThumbnail } from './avatar-studio.ts'
 import { drinks, menuArtwork, tileTextureSize } from './bars.ts'
@@ -18,7 +17,6 @@ import { drawCharacterBoxes, drawCharacterHair, uploadFloatBuffer } from './char
 import { createHairRenderMesh, updateHairInstances } from './character-hair.ts'
 import { createCourtyard } from './courtyard-render.ts'
 import { onDeck } from './courtyard.ts'
-import { local, placed, preview, world } from './layout.ts'
 import { danceFormat } from './dance-assets.ts'
 import { createDancerBuffer, type DancerBatch } from './dancer-batch.ts'
 import { createExterior } from './exterior.ts'
@@ -30,13 +28,16 @@ import stageFragment from './glsl/open-air.frag'
 import stageVertex from './glsl/open-air.vert'
 import bodyFragment from './glsl/studio-body.frag'
 import hairFragment from './glsl/studio-hair.frag'
+import { local, placed, preview, world } from './layout.ts'
 import { backdropVertex, marquee } from './marquee.ts'
 import { buildOpenAirStage } from './open-air-mesh.ts'
 import { openAirPlacement, openAirScreen, stageFrame } from './open-air.ts'
 import { createPhotoGallery } from './photo-gallery.ts'
+import { passes } from './render-passes.ts'
 import { createSprayRenderer } from './spray-render.ts'
 import type { Sprays } from './sprays.ts'
 import { createTree, treeUniforms } from './tree.ts'
+import { createTripRenderer } from './trip-render.ts'
 import type { HairRenderMesh, Player, Vec3 } from './types.ts'
 import { indoors, interior, screen } from './venue.ts'
 import { setupCharacterBoxArray, setupVertexArray } from './vertex-array-setup.ts'
@@ -59,6 +60,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   const landscape = createExterior(gl, effects.texture, signal)
   const drawBalls = createBallRenderer(gl)
   const drawSprays = createSprayRenderer(gl)
+  const drawTrip = createTripRenderer(gl, signal)
   const doors = createBerghainDoors(gl)
   const fixtures = createClubFixtures()
   const studio = createAvatarStudio(gl)
@@ -161,7 +163,14 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
   const mode = body.uniform('avatarSurfaceMode'), dancerOffset = body.uniform('dancerOffset')
   const visible: Player[] = [], activeHair: HairRenderMesh[] = []
   const [{ rig }, { meshes }, drawTree, drawYard, exterior, drawBuddha] = await Promise.all([
-    assets, hair, tree, courtyard, landscape, statue, artwork.ready, clips
+    assets,
+    hair,
+    tree,
+    courtyard,
+    landscape,
+    statue,
+    artwork.ready,
+    clips
   ])
   const hairGpu = meshes.map(mesh => createHairRenderMesh(gl, mesh))
   const gpuGarments = gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) > 0
@@ -373,6 +382,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, signal: AbortSig
       }
       if (showRoom && (passes.smoke || passes.clubBeams || passes.clubLasers)) effects.draw(hall, camera, eye, songTime, lights)
       if (passes.bubbles || passes.foam) drawSprays(camera, sprays)
+      drawTrip(player, time, reduced || viewingWall)
     }
   }
 }

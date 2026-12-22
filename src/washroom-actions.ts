@@ -1,11 +1,31 @@
-import { local as roomLocal } from './layout.ts'
 import { characterSoleHeight } from './character-data.ts'
 import { prompts } from './interaction-prompt.ts'
+import { local as roomLocal } from './layout.ts'
+import { smoothstep } from './math.ts'
 import type { Player, Vec3 } from './types.ts'
-import { type Fixture, nearbyFixture, type Stall, stallAt, washroom } from './washroom.ts'
+import { type Fixture, inWashroom, nearbyFixture, type Stall, stallAt, washroom } from './washroom.ts'
 
 type Run = { player: Player; elapsed: number }
 export type WaterRuns = Map<Fixture, Run>
+
+export function createWashroomTrip() {
+  let inside = false, started = -Infinity
+  const trip = { kind: -1, age: 0, strength: 0 }
+  return (player: Player, time: number) => {
+    const [x, y, z] = player.position
+    const here = y < washroom.floor + washroom.ceiling && inWashroom(x, z)
+    if (player.seated) started = -Infinity
+    else if (inside && !here) {
+      trip.kind = (trip.kind + 1) % 4
+      started = time
+    }
+    inside = here
+    trip.age = time - started
+    if (trip.age >= 60) return
+    trip.strength = smoothstep(0, 1.5, trip.age) * (1 - smoothstep(12, 60, trip.age))
+    return trip
+  }
+}
 
 // Berlin's band-pass sweep. Cache a single noise buffer, and create the
 // context only on the first local interaction (also a mobile audio gesture).

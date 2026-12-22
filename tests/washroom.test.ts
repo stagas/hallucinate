@@ -9,7 +9,7 @@ import { layout, local, world } from '../src/layout.ts'
 import { createPlayerMotion } from '../src/player-motion.ts'
 import type { Player, Vec3 } from '../src/types.ts'
 import { floorAt, indoors, walkable } from '../src/venue.ts'
-import { createWashroomActions } from '../src/washroom-actions.ts'
+import { createWashroomActions, createWashroomTrip } from '../src/washroom-actions.ts'
 import { cubicleCamera, nearbyFixture, sink, sinkX, stallAt, stallFront, stalls, taps, washroom } from '../src/washroom.ts'
 import { testRig } from './character-rig.ts'
 
@@ -30,6 +30,44 @@ function roomPosition([px, height, pz]: Vec3): Vec3 {
 function guest(position: Vec3) {
   return createPlayer(streetLooks[0].style, position, 12)
 }
+
+test('leaving the WC starts a minute-long trip with a gentle onset and a long fade', () => {
+  const trip = createWashroomTrip(), player = guest(point(0, depth + 1))
+  expect(trip(player, 0)).toBeUndefined()
+  player.position = point(0, 0)
+  expect(trip(player, 1)).toBeUndefined()
+  player.position = point(0, depth + 1)
+  expect(trip(player, 2)?.strength).toBe(0)
+  expect(trip(player, 2.75)?.strength).toBeCloseTo(.5)
+  expect(trip(player, 5)?.strength).toBe(1)
+  expect(trip(player, 38)?.strength).toBeCloseTo(.5)
+  expect(trip(player, 61)?.strength).toBeGreaterThan(0)
+  expect(trip(player, 61)?.strength).toBeLessThan(.01)
+  expect(trip(player, 62)).toBeUndefined()
+})
+
+test('each WC exit advances the effect, even during a trip, and sitting ends it until the next exit', () => {
+  const trip = createWashroomTrip(), player = guest(point(0, 0))
+  const kinds = new Set<number>()
+  for (let i = 0; i < 4; i++) {
+    player.position = point(0, 0)
+    trip(player, i * 5)
+    player.position = point(0, depth + 1)
+    const { age, kind } = trip(player, i * 5 + 1)!
+    expect(age).toBe(0)
+    kinds.add(kind)
+    expect(trip(player, i * 5 + 4)?.kind).toBe(kind)
+  }
+  expect(kinds.size).toBe(4)
+  player.seated = true
+  expect(trip(player, 20)).toBeUndefined()
+  player.seated = false
+  expect(trip(player, 21)).toBeUndefined()
+  player.position = point(0, 0)
+  expect(trip(player, 22)).toBeUndefined()
+  player.position = point(0, depth + 1)
+  expect(trip(player, 23)?.kind).toBe(0)
+})
 
 test('the lawn reaches the open WC entrance, with solid walls and a ceiling for jumps and orbits', () => {
   expect([x, z]).toEqual([layout.wc.x, layout.wc.z])
