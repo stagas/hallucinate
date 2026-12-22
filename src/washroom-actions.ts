@@ -9,6 +9,7 @@ type Run = { player: Player; elapsed: number }
 export type WaterRuns = Map<Fixture, Run>
 
 export function createWashroomTrip() {
+  const duration = 5 * 60
   let inside = false, started = -Infinity
   const trip = { kind: -1, age: 0, strength: 0 }
   return (player: Player, time: number) => {
@@ -21,8 +22,8 @@ export function createWashroomTrip() {
     }
     inside = here
     trip.age = time - started
-    if (trip.age >= 60) return
-    trip.strength = smoothstep(0, 1.5, trip.age) * (1 - smoothstep(12, 60, trip.age))
+    if (trip.age >= duration) return
+    trip.strength = smoothstep(0, 1.5, trip.age) * (1 - smoothstep(60, duration, trip.age))
     return trip
   }
 }

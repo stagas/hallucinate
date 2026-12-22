@@ -31,19 +31,21 @@ function guest(position: Vec3) {
   return createPlayer(streetLooks[0].style, position, 12)
 }
 
-test('leaving the WC starts a minute-long trip with a gentle onset and a long fade', () => {
+test('leaving the WC starts a five-minute trip with a gentle onset and a four-minute fade', () => {
   const trip = createWashroomTrip(), player = guest(point(0, depth + 1))
   expect(trip(player, 0)).toBeUndefined()
   player.position = point(0, 0)
   expect(trip(player, 1)).toBeUndefined()
   player.position = point(0, depth + 1)
-  expect(trip(player, 2)?.strength).toBe(0)
-  expect(trip(player, 2.75)?.strength).toBeCloseTo(.5)
-  expect(trip(player, 5)?.strength).toBe(1)
-  expect(trip(player, 38)?.strength).toBeCloseTo(.5)
-  expect(trip(player, 61)?.strength).toBeGreaterThan(0)
-  expect(trip(player, 61)?.strength).toBeLessThan(.01)
-  expect(trip(player, 62)).toBeUndefined()
+  const afterExit = (seconds: number) => trip(player, 2 + seconds)
+  expect(afterExit(0)?.strength).toBe(0)
+  expect(afterExit(.75)?.strength).toBeCloseTo(.5)
+  expect(afterExit(1.5)?.strength).toBe(1)
+  expect(afterExit(60)?.strength).toBe(1)
+  expect(afterExit(180)?.strength).toBeCloseTo(.5)
+  expect(afterExit(299)?.strength).toBeGreaterThan(0)
+  expect(afterExit(299)?.strength).toBeLessThan(.01)
+  expect(afterExit(300)).toBeUndefined()
 })
 
 test('each WC exit advances the effect, even during a trip, and sitting ends it until the next exit', () => {

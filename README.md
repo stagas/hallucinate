@@ -8,7 +8,7 @@ The timber pavilion across from the doors has a dance floor, a staffed counter w
 
 Follow the path to the neon WC at **−37.7, 0.1**. Walk through a cubicle door and press E or tap × to use the toilet. Repeat to stand and flush. At the sinks, use the same control to wash your hands. The door indicators turn red when someone is inside.
 
-Each time you leave the WC, your view cycles to the next of four effects. Light trails, ripples, iridescent colors and kaleidoscope reflections each fade away over 60 seconds. Sit down to end a trip immediately, or enable **Reduce flashing lights** to skip the effects.
+Each time you leave the WC, your view cycles through light trails, ripples, iridescent colors and kaleidoscope reflections. Each trip lasts five minutes and fades gradually after the first minute. Sit down to end a trip immediately, or enable **Reduce flashing lights** to skip the effects.
 
 Follow the lawn down to the beach to change into swimwear in your outfit colours. Wade through the first two metres of shallows, then swim up to 30 metres from shore. Stop in deeper water to tread water. Return to the grass to change back.
 
