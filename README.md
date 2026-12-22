@@ -78,7 +78,7 @@ The server retries temporary rate limits, network errors and service failures up
 
 The sky icon shows the current mode. The moon means night and the sunset means dusk. Select it to switch modes. Your browser remembers the setting.
 
-**Pause graphics when away** is on by default in Settings. When the tab loses focus, rendering stops and music keeps playing. Rendering resumes when you return. Press P to pause both graphics and music.
+**Pause graphics when away** is off by default, so the club keeps moving while you work in another window. Turn it on in Settings to save power: when the game loses focus, rendering stops, the video wall goes dark and music keeps playing. Rendering resumes when you return. Press P to pause both graphics and music.
 
 Settings also includes a frame counter and a **Reduce flashing lights** option. Both stages use strobe lights. Reduced flashing keeps the colored lights steady, including the windows, and turns off lasers, sky beams and star twinkling. The system reduced-motion preference enables reduced flashing on first use. Your position, nickname, outfit, saved looks and dance are local to this browser. Names are self-selected. Selecting a drink posts its emoji in chat and above your avatar. Global chat is public and the server keeps the latest 100 messages. There is no account system or moderation dashboard.
 
